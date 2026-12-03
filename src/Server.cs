@@ -24,6 +24,7 @@ namespace Ponte
         readonly Config cfg;
         volatile bool audioOn;
         readonly AudioPlayer player = new AudioPlayer();
+        ClipboardSync clip;
 
         volatile bool remote;
         volatile Channel chan;
@@ -60,6 +61,17 @@ namespace Ponte
             menu.Items.Add(statusItem);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("Voltar ao PC  (Ctrl+Alt+P)", null, delegate { ReturnLocal(enterRatio, null); });
+            clip = new ClipboardSync(inv, cfg.Get("area_transferencia", "1") != "0", false, cfg.GetInt("area_max_mb", 20),
+                delegate { var c = chan; return c != null && (c.PeerFeatures & Msg.FeatureClipboard) != 0; }, SendBulk);
+            var clipItem = new ToolStripMenuItem("Compartilhar a area de transferencia (Ctrl+C / Ctrl+V)") { CheckOnClick = true, Checked = clip.Enabled };
+            clipItem.CheckedChanged += delegate
+            {
+                clip.Enabled = clipItem.Checked;
+                Log.W("Area de transferencia: {0}", clip.Enabled ? "ligada" : "desligada");
+                cfg.V["area_transferencia"] = clip.Enabled ? "1" : "0";
+                try { cfg.Save(); } catch { }
+            };
+            menu.Items.Add(clipItem);
             var audioItem = new ToolStripMenuItem("Tocar o som do outro computador") { CheckOnClick = true, Checked = audioOn };
             audioItem.CheckedChanged += delegate { SetAudio(audioItem.Checked); };
             menu.Items.Add(audioItem);
@@ -114,10 +126,23 @@ namespace Ponte
         {
             audioOn = on;
             if (!on) player.Clear();
-            Enqueue(Msg.MakeHello(on ? Msg.FeatureAudio : (byte)0));
+            Enqueue(Msg.MakeHello(Features()));
             Log.W("Audio do outro computador: {0}", on ? "ligado" : "desligado");
             cfg.V["audio"] = on ? "1" : "0";
             try { cfg.Save(); } catch (Exception e) { Log.W("Nao consegui salvar ponte.ini: {0}", e.Message); }
+        }
+
+        byte Features() { return (byte)((audioOn ? Msg.FeatureAudio : 0) | Msg.FeatureClipboard); }
+
+        // Envio de baixa prioridade: cancela o que ainda nao foi enviado de uma copia anterior
+        void SendBulk(List<byte[]> msgs)
+        {
+            var c = chan;
+            if (c == null || c.Closed) return;
+            byte[] old;
+            while (c.Bulk.TryDequeue(out old)) { }
+            foreach (var m in msgs) c.Bulk.Enqueue(m);
+            try { c.Queue.Add(new byte[] { Msg.Ping }); } catch { }   // acorda a thread de envio
         }
 
         static void StartThread(ThreadStart f, string name) { new Thread(f) { IsBackground = true, Name = name }.Start(); }
@@ -302,7 +327,8 @@ namespace Ponte
                 chan = ch;
                 if (old != null) { Log.W("Substituindo conexao anterior {0}", old.Peer); Disconnected(old); }
                 Log.W("Cliente conectado: {0}", ch.Peer);
-                ch.Queue.Add(Msg.MakeHello(audioOn ? Msg.FeatureAudio : (byte)0));
+                ch.Queue.Add(Msg.MakeHello(Features()));
+                clip.Reset();
                 UI(UpdateStatus);
                 var c2 = ch;
                 StartThread(delegate { SenderLoop(c2); }, "sender");
@@ -310,6 +336,8 @@ namespace Ponte
                 {
                     var m = ch.Receive();
                     if (m[0] == Msg.AudioData) { if (audioOn) player.Push(m, 1); }
+                    else if (m[0] == Msg.ClipStart || m[0] == Msg.ClipChunk) clip.OnMessage(m);
+                    else if (m[0] == Msg.Hello) ch.PeerFeatures = m[1];
                     else if (m[0] == Msg.AudioFormat) player.SetFormat(Msg.I32(m, 1));
                     else if (m[0] == Msg.Leave)
                     {
@@ -335,12 +363,13 @@ namespace Ponte
                 while (!ch.Closed)
                 {
                     byte[] m;
-                    if (!ch.Queue.TryTake(out m, 1000)) list.Add(new byte[] { Msg.Ping });
-                    else
+                    // Prioridade: mouse/teclado (Queue). Um pedaco da area de transferencia (Bulk) so quando nao ha mais nada.
+                    while (list.Count < 256 && ch.Queue.TryTake(out m)) list.Add(m);
+                    if (list.Count == 0 && ch.Bulk.TryDequeue(out m)) list.Add(m);
+                    if (list.Count == 0)
                     {
-                        list.Add(m);
-                        byte[] more;
-                        while (list.Count < 256 && ch.Queue.TryTake(out more)) list.Add(more);
+                        if (ch.Queue.TryTake(out m, 1000)) list.Add(m);
+                        else list.Add(new byte[] { Msg.Ping });
                     }
                     if (ch.Closed) break;
                     ch.Send(Coalesce(list));

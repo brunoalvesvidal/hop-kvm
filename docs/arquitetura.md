@@ -19,6 +19,7 @@ Um único executável (`Ponte.exe`) com dois modos, definidos em `ponte.ini`:
 | `src/Server.cs` | Hooks de baixo nível, detecção de borda, envio e descoberta UDP |
 | `src/Client.cs` | Conexão/reconexão, descoberta, injeção de mouse e teclado |
 | `src/Audio.cs` | Interop WASAPI, captura por loopback, gerador de tom (testes), reprodução com fila e diagnóstico |
+| `src/ClipboardSync.cs` | Área de transferência: monitoramento (`WM_CLIPBOARDUPDATE`), envio em pedaços e recepção |
 | `src/TrayIcons.cs` | Ícones da bandeja |
 | `src/SetupForm.cs` | Tela de configuração da primeira execução |
 
@@ -55,6 +56,20 @@ Um único executável (`Ponte.exe`) com dois modos, definidos em `ponte.ini`:
 - As threads de áudio usam `timeBeginPeriod(1)` para o `Sleep` ter resolução de 1 ms.
 - O envio só começa depois que o servidor anuncia suporte (`Hello`), então versões antigas continuam
   compatíveis. O áudio vai do cliente para o servidor, a direção oposta à do mouse: não atrasa o mouse.
+
+## Área de transferência
+
+- Cada lado registra uma janela invisível com `AddClipboardFormatListener` e lê a área de transferência a cada
+  `WM_CLIPBOARDUPDATE`: texto Unicode (enviado em UTF-8) ou imagem (enviada em PNG). Arquivos ainda não.
+- **Sem loop:** ignora mudanças cujo dono (`GetClipboardOwner`) é o próprio processo, ou seja, o que acabou de
+  chegar do outro lado, e conteúdo com o mesmo hash SHA-256 do último enviado/recebido.
+- Ignora conteúdo marcado com `ExcludeClipboardContentFromMonitorProcessing` ou `Clipboard Viewer Ignore`
+  (gerenciadores de senha). O conteúdo nunca é registrado no log (no modo `simular=1` só o hash).
+- Envio: `ClipStart` + `ClipChunk` de até 16 000 bytes. No servidor os pedaços vão para a fila `Bulk`, que só é
+  enviada quando não há mouse/teclado na fila principal. No cliente, uma thread por cópia, cancelada por uma
+  cópia mais nova.
+- Ao receber, monta um `DataObject` (texto, ou imagem + formato `PNG`) e chama `Clipboard.SetDataObject` na
+  thread da interface.
 
 ## Protocolo
 
@@ -94,9 +109,11 @@ len(2, LE) || AES-256-CTR(payload) || HMAC-SHA256(mac, seq(8) || len || cifrado)
 | Leave | 6 | ratio uint16 | C→S |
 | Ping | 7 | — | ambos, a cada 1 s (timeout de 5 s) |
 | ReleaseAll | 8 | — | S→C |
-| Hello | 9 | recursos (bit0 = aceita áudio) | S→C, após o handshake e ao ligar/desligar o som |
+| Hello | 9 | recursos (bit0 = áudio, bit1 = área de transferência) | ambos, após o handshake; S→C também ao ligar/desligar o som |
 | AudioFormat | 10 | taxa uint32 (PCM 16 bits estéreo) | C→S, antes dos dados |
 | AudioData | 11 | amostras PCM 16 bits estéreo intercaladas | C→S, ~10 ms por mensagem |
+| ClipStart | 12 | tipo (1 texto UTF-8, 2 imagem PNG), tamanho uint32 | ambos |
+| ClipChunk | 13 | pedaço dos dados (até 16 000 bytes) | ambos, até completar o tamanho |
 
 `lado` = onde o cliente fica em relação ao servidor (0 direita, 1 esquerda, 2 cima, 3 baixo).
 `ratio` = posição ao longo da borda, de 0 a 65535.
@@ -109,6 +126,7 @@ Além das chaves do `ponte.ini`, aceitos como argumentos `chave=valor`:
 - `log=<caminho>`: grava o log em outro arquivo.
 - `teste=1` (servidor): aceita eventos injetados (usado pelos testes automatizados).
 - `simular=1` (cliente): não injeta nada, só registra os eventos no log.
+- `clip_teste=<texto>` (cliente): envia esse texto como área de transferência ao conectar (testes).
 - `audio_fonte=tom` (cliente): envia bipes de 440 Hz em vez do som capturado (evita realimentação nos testes
   locais).
 - `modo=diag-audio [mudo=1] [silencioso=1]`: mostra a saída padrão e mede o nível do que está tocando;

@@ -3,7 +3,7 @@
 Use o mouse e o teclado de um PC para controlar outro computador Windows pela rede,
 como se fossem um monitor extra: leve o cursor até a borda da tela e ele passa para o outro computador.
 
-> Status: v1.1, mouse, teclado e som do notebook no fone do PC.
+> Status: v1.2, mouse, teclado, som do notebook no fone do PC e área de transferência compartilhada.
 > Próximos passos em [`docs/roadmap.md`](docs/roadmap.md).
 
 ## O que faz
@@ -16,7 +16,8 @@ como se fossem um monitor extra: leve o cursor até a borda da tela e ele passa 
 - Conexão autenticada por senha e criptografada (AES-256-CTR + HMAC-SHA256).
 - **Som:** o que toca no outro computador sai no fone/caixa de som do PC (e os alto-falantes do outro
   computador ficam no mudo enquanto isso, para não ouvir em dobro).
-- Um único `.exe` de ~60 KB, sem instalação e sem dependências.
+- **Área de transferência:** Ctrl+C num computador, Ctrl+V no outro (texto e imagens, nos dois sentidos).
+- Um único `.exe` de ~70 KB, sem instalação e sem dependências.
 
 ## Requisitos
 
@@ -62,6 +63,15 @@ um leve atraso da voz em relação à imagem).
 Para diagnosticar o som: `Ponte.exe modo=diag-audio` mostra a saída padrão, o formato e o nível do que
 está tocando.
 
+### Área de transferência
+
+Tudo o que você copia (Ctrl+C) num computador vai na hora para o outro, pronto para o Ctrl+V. Funciona com
+**texto e imagens** nos dois sentidos. Liga/desliga pelo menu da bandeja (*Compartilhar a área de
+transferência*) ou `area_transferencia=` no `ponte.ini`. Limite por cópia: 20 MB (`area_max_mb=`).
+
+- Cópias grandes vão em segundo plano, com prioridade menor que o mouse e o teclado.
+- O que gerenciadores de senha marcam como sigiloso não é enviado, e o conteúdo copiado nunca vai para o log.
+
 **Iniciar com o Windows:** `Win+R` → `shell:startup` → coloque ali um atalho para o `Ponte.exe`.
 
 ### Levar o programa para o outro computador
@@ -88,6 +98,7 @@ repasse de mouse e teclado, retorno, atalho de emergência, queda de conexão e 
 - `Ctrl+Alt+Del` e `Win+L` não podem ser repassados (protegidos pelo Windows).
 - O teclado é enviado por tecla física (scancode): use o mesmo layout nos dois computadores (ex.: ABNT2).
 - O cursor do PC fica parado no centro da tela enquanto controla o outro computador.
+- Área de transferência: copiar **arquivos** (no Explorer) ainda não é suportado, só texto e imagens.
 - Som: os relógios das duas placas de som nunca são idênticos; para o atraso não crescer, o PC descarta
   um pedacinho de áudio quando acumula mais de 200 ms (um estalo raro em sessões longas).
 - Se o programa do cliente for fechado à força (Gerenciador de Tarefas), o mudo que ele colocou nos

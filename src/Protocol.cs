@@ -23,7 +23,10 @@ namespace Ponte
         public const byte Move = 1, Button = 2, Wheel = 3, Key = 4, Enter = 5, Leave = 6, Ping = 7, ReleaseAll = 8;
         // Audio (cliente -> servidor). Hello: servidor anuncia recursos logo apos o handshake.
         public const byte Hello = 9, AudioFormat = 10, AudioData = 11;
-        public const byte FeatureAudio = 1;
+        // Area de transferencia (nos dois sentidos)
+        public const byte ClipStart = 12, ClipChunk = 13;
+        // Recursos anunciados no Hello (servidor -> cliente e cliente -> servidor)
+        public const byte FeatureAudio = 1, FeatureClipboard = 2;
 
         public static byte[] MakeHello(byte features) { return new byte[] { Hello, features }; }
         public static byte[] MakeAudioFormat(int rate) { return new byte[] { AudioFormat, (byte)rate, (byte)(rate >> 8), (byte)(rate >> 16), (byte)(rate >> 24) }; }

@@ -81,6 +81,10 @@ namespace Ponte
         volatile bool closed;
         public readonly string Peer;
         public readonly BlockingCollection<byte[]> Queue = new BlockingCollection<byte[]>();
+        // Fila de baixa prioridade (area de transferencia): so e enviada quando Queue esta vazia
+        public readonly ConcurrentQueue<byte[]> Bulk = new ConcurrentQueue<byte[]>();
+        // Recursos anunciados pelo outro lado (mensagem Hello)
+        public volatile byte PeerFeatures;
         public bool Closed { get { return closed; } }
 
         Channel(TcpClient t)

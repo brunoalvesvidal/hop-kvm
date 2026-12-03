@@ -7,10 +7,11 @@
   Validado entre um PC de mesa (servidor) e um notebook (cliente).
 - **v1.1:** som do cliente no fone do PC (loopback WASAPI), mudo automático dos alto-falantes do cliente,
   diagnóstico de áudio (`modo=diag-audio`).
+- **v1.2:** área de transferência compartilhada (texto e imagens, nos dois sentidos).
 
 ## Próximos passos
 
-1. **Área de transferência compartilhada:** copiar texto num computador e colar no outro.
+1. **Copiar e colar arquivos** entre os computadores (Ctrl+C no Explorer de um, Ctrl+V no outro).
 2. **Esconder o cursor do PC** enquanto controla o outro computador.
 3. **Microfone:** usar o microfone do headset do PC em chamadas feitas no notebook.
 4. **Iniciar com o Windows** por uma opção no menu da bandeja.

@@ -116,6 +116,29 @@ try {
   Start-Sleep -Seconds 2
   Stop-Process -Id $aud.Id -Force
   Check "servidor sem erros de audio" (-not (Select-String -Path $sLog -Pattern "Audio \(reproducao\)" -Quiet))
+
+  Write-Output "9) Area de transferencia (Ctrl+C / Ctrl+V)"
+  Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+  $clipAntes = Get-Clipboard -Raw
+  $doNote = "Do notebook: acao 123 " + [char]0x00E7 + [char]0x00E3 + [char]0x2713
+  $clipLog = "$Dir\clip.log"
+  $cl = Start-Process $Exe -PassThru -ArgumentList "modo=cliente", "senha=teste1234", "host=127.0.0.1", "porta=24890", "simular=1", "audio=0", "clip_teste=`"$doNote`"", "log=$clipLog", $noIni
+  Check "servidor recebeu o texto do cliente" (Wait-Log $sLog "Area de transferencia: recebido texto")
+  Start-Sleep -Milliseconds 500
+  Check "Ctrl+V no PC cola o texto do cliente" ((Get-Clipboard -Raw) -eq $doNote)
+  $doPC = "Do PC: coracao 456 " + [char]0x00E7
+  $sha = [Security.Cryptography.SHA256]::Create()
+  $hash = (-join ($sha.ComputeHash([byte[]](@(1) + [Text.Encoding]::UTF8.GetBytes($doPC))) | ForEach-Object { $_.ToString("x2") })).Substring(0, 16)
+  Set-Clipboard -Value $doPC
+  Check "cliente recebeu o texto copiado no PC (conteudo identico)" (Wait-Log $clipLog "recebido texto .*hash=$hash")
+  $bmp = New-Object Drawing.Bitmap 64, 32
+  $g = [Drawing.Graphics]::FromImage($bmp); $g.Clear([Drawing.Color]::DodgerBlue); $g.Dispose()
+  [Windows.Forms.Clipboard]::SetImage($bmp)
+  Check "cliente recebeu a imagem copiada no PC" (Wait-Log $clipLog "recebido imagem")
+  Start-Sleep -Milliseconds 500
+  Check "sem loop (PC enviou so o que foi copiado nele: 2 envios)" ((Select-String -Path $sLog -Pattern "Area de transferencia: enviado").Count -eq 2)
+  Stop-Process -Id $cl.Id -Force
+  if ($clipAntes) { Set-Clipboard -Value $clipAntes }
 }
 finally {
   Get-Process Ponte -ErrorAction SilentlyContinue | Stop-Process -Force

@@ -64,6 +64,8 @@ namespace Ponte
             sb.AppendLine("porta=" + Get("porta", "24800"));
             sb.AppendLine("# audio: 1 = levar o som do cliente para o fone do PC, 0 = desligado");
             sb.AppendLine("audio=" + Get("audio", "1"));
+            sb.AppendLine("# area_transferencia: 1 = Ctrl+C num computador, Ctrl+V no outro (texto e imagens)");
+            sb.AppendLine("area_transferencia=" + Get("area_transferencia", "1"));
             sb.AppendLine("# silenciar_local (so no cliente): 1 = deixa os alto-falantes do cliente no mudo enquanto envia o som");
             sb.AppendLine("silenciar_local=" + Get("silenciar_local", "1"));
             File.WriteAllText(FilePath, sb.ToString(), new UTF8Encoding(false));

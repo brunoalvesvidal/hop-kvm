@@ -28,6 +28,9 @@ namespace Ponte
         bool mutedByUs;
         IAudioSource audioSource;
         readonly object audioLock = new object();
+        ClipboardSync clip;
+        int clipVersion;
+        bool clipTestSent;
 
         volatile bool active;
         volatile Channel chan;
@@ -64,6 +67,17 @@ namespace Ponte
             menu.Items.Add(new ToolStripMenuItem("Ponte de Perifericos - cliente") { Enabled = false });
             menu.Items.Add(statusItem);
             menu.Items.Add(new ToolStripSeparator());
+            clip = new ClipboardSync(inv, cfg.Get("area_transferencia", "1") != "0", simulate, cfg.GetInt("area_max_mb", 20),
+                delegate { var c = chan; return c != null && (c.PeerFeatures & Msg.FeatureClipboard) != 0; }, SendClip);
+            var clipItem = new ToolStripMenuItem("Compartilhar a area de transferencia (Ctrl+C / Ctrl+V)") { CheckOnClick = true, Checked = clip.Enabled };
+            clipItem.CheckedChanged += delegate
+            {
+                clip.Enabled = clipItem.Checked;
+                Log.W("Area de transferencia: {0}", clip.Enabled ? "ligada" : "desligada");
+                cfg.V["area_transferencia"] = clip.Enabled ? "1" : "0";
+                try { cfg.Save(); } catch { }
+            };
+            menu.Items.Add(clipItem);
             var audioItem = new ToolStripMenuItem("Enviar o som para o PC") { CheckOnClick = true, Checked = audioOn };
             audioItem.CheckedChanged += delegate
             {
@@ -121,6 +135,8 @@ namespace Ponte
                     t.SendTimeout = 5000;
                     ch = Channel.ClientHandshake(t, pk);
                     chan = ch;
+                    clip.Reset();
+                    ch.Send(Msg.MakeHello(Msg.FeatureClipboard));
                     Status("Conectado ao PC " + ch.Peer, Tray.Green);
                     var c2 = ch;
                     new Thread(() => PingLoop(c2)) { IsBackground = true }.Start();
@@ -228,6 +244,19 @@ namespace Ponte
             catch (Exception e) { Log.W("Audio: nao consegui mudar o mudo: {0}", e.Message); }
         }
 
+        // Envia a area de transferencia em segundo plano; uma copia nova cancela a anterior
+        void SendClip(List<byte[]> msgs)
+        {
+            var ch = chan;
+            if (ch == null) return;
+            int v = Interlocked.Increment(ref clipVersion);
+            new Thread(delegate ()
+            {
+                try { foreach (var m in msgs) { if (v != clipVersion || ch.Closed) return; ch.Send(m); } }
+                catch { ch.Close(); }
+            }) { IsBackground = true, Name = "clip-envio" }.Start();
+        }
+
         static void SendAudio(Channel ch, byte[] m)
         {
             if (ch.Closed) return;
@@ -247,7 +276,18 @@ namespace Ponte
                     case Msg.Wheel: if (active) Wheel(Msg.I16(m, 1), m[3] != 0); break;
                     case Msg.Key: if (active) Key(Msg.U16(m, 1), Msg.U16(m, 3), m[5]); break;
                     case Msg.ReleaseAll: active = false; ReleaseAll(); break;
-                    case Msg.Hello: serverWantsAudio = (m[1] & Msg.FeatureAudio) != 0; UpdateAudio(); break;
+                    case Msg.Hello:
+                        {
+                            var ch = chan;
+                            if (ch != null) ch.PeerFeatures = m[1];
+                            serverWantsAudio = (m[1] & Msg.FeatureAudio) != 0;
+                            UpdateAudio();
+                            string t = cfg.Get("clip_teste", "");   // usado pelos testes automatizados
+                            if (t.Length > 0 && !clipTestSent && (m[1] & Msg.FeatureClipboard) != 0) { clipTestSent = true; clip.SendData(ClipboardSync.KindText, Encoding.UTF8.GetBytes(t)); }
+                            break;
+                        }
+                    case Msg.ClipStart:
+                    case Msg.ClipChunk: clip.OnMessage(m); break;
                 }
             }
         }
