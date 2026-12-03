@@ -1,0 +1,295 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+
+namespace Ponte
+{
+    class Client
+    {
+        readonly int port;
+        readonly string host;
+        readonly bool simulate;
+        readonly byte[] pk;
+
+        volatile bool active;
+        volatile Channel chan;
+        Side side;
+        int posX, posY;
+        DateTime lastMove = DateTime.MinValue;
+        readonly Dictionary<ushort, byte[]> keysDown = new Dictionary<ushort, byte[]>();
+        readonly HashSet<byte> buttonsDown = new HashSet<byte>();
+        readonly object stateLock = new object();
+
+        Control inv;
+        NotifyIcon tray;
+        ToolStripMenuItem statusItem;
+        UdpClient discovery;
+
+        public Client(Config c)
+        {
+            port = c.GetInt("porta", 24800);
+            host = c.Get("host", "");
+            simulate = c.GetBool("simular");
+            pk = Crypto.PasswordKey(c.Get("senha", ""));
+        }
+
+        public void Run()
+        {
+            inv = new Control();
+            inv.CreateControl();
+            var unused = inv.Handle;
+            var menu = new ContextMenuStrip();
+            statusItem = new ToolStripMenuItem("Procurando o PC...") { Enabled = false };
+            menu.Items.Add(new ToolStripMenuItem("Ponte de Perifericos - cliente") { Enabled = false });
+            menu.Items.Add(statusItem);
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("Abrir log", null, delegate { try { Process.Start("notepad.exe", "\"" + Log.PathName + "\""); } catch { } });
+            menu.Items.Add("Sair", null, delegate { tray.Visible = false; ReleaseAll(); Environment.Exit(0); });
+            tray = new NotifyIcon { Icon = Tray.Gray, Visible = true, ContextMenuStrip = menu, Text = "Ponte de Perifericos" };
+            new Thread(ConnectLoop) { IsBackground = true, Name = "connect" }.Start();
+            Application.Run();
+        }
+
+        void Status(string s, Icon ic)
+        {
+            Log.W("Status: {0}", s);
+            try { inv.BeginInvoke(new Action(delegate { statusItem.Text = s; tray.Text = Tray.Trunc("Ponte de Perifericos: " + s); tray.Icon = ic; })); } catch { }
+        }
+
+        void ConnectLoop()
+        {
+            while (true)
+            {
+                int wait = 2000;
+                TcpClient t = null;
+                Channel ch = null;
+                try
+                {
+                    IPEndPoint ep = host.Length > 0 ? new IPEndPoint(Resolve(host), port) : Discover();
+                    if (ep == null) continue;
+                    t = new TcpClient();
+                    var ar = t.BeginConnect(ep.Address, ep.Port, null, null);
+                    if (!ar.AsyncWaitHandle.WaitOne(3000)) throw new IOException("tempo esgotado conectando a " + ep);
+                    t.EndConnect(ar);
+                    t.NoDelay = true;
+                    t.ReceiveTimeout = 5000;
+                    t.SendTimeout = 5000;
+                    ch = Channel.ClientHandshake(t, pk);
+                    chan = ch;
+                    Status("Conectado ao PC " + ch.Peer, Tray.Green);
+                    var c2 = ch;
+                    new Thread(() => PingLoop(c2)) { IsBackground = true }.Start();
+                    while (true) Handle(ch.Receive());
+                }
+                catch (AuthException e) { Status("Senha incorreta: " + e.Message, Tray.Red); wait = 5000; }
+                catch (Exception e) { Log.W("Conexao: {0}", e.Message); }
+                finally
+                {
+                    if (ch != null) { ch.Close(); chan = null; Status("Conexao perdida, procurando o PC...", Tray.Gray); }
+                    else if (t != null) { try { t.Close(); } catch { } }
+                    active = false;
+                    ReleaseAll();
+                }
+                Thread.Sleep(wait);
+            }
+        }
+
+        static IPAddress Resolve(string h)
+        {
+            IPAddress a;
+            if (IPAddress.TryParse(h, out a)) return a;
+            foreach (var x in Dns.GetHostAddresses(h)) if (x.AddressFamily == AddressFamily.InterNetwork) return x;
+            throw new IOException("nao achei o host " + h);
+        }
+
+        IPEndPoint Discover()
+        {
+            if (discovery == null)
+            {
+                discovery = new UdpClient();
+                discovery.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
+                discovery.Client.Bind(new IPEndPoint(IPAddress.Any, port));
+                discovery.Client.ReceiveTimeout = 3000;
+                Log.W("Procurando o servidor na rede (UDP {0})...", port);
+            }
+            var from = new IPEndPoint(IPAddress.Any, 0);
+            byte[] d;
+            try { d = discovery.Receive(ref from); }
+            catch (SocketException) { return null; }
+            var s = Encoding.ASCII.GetString(d).Split(' ');
+            int p;
+            if (s.Length == 2 && s[0] == "PONTE1" && int.TryParse(s[1], out p))
+            {
+                Log.W("Servidor encontrado em {0}:{1}", from.Address, p);
+                return new IPEndPoint(from.Address, p);
+            }
+            return null;
+        }
+
+        void PingLoop(Channel ch)
+        {
+            try { while (!ch.Closed) { ch.Send(new byte[] { Msg.Ping }); Thread.Sleep(1000); } }
+            catch { ch.Close(); }
+        }
+
+        // ---------- tratamento das mensagens
+        void Handle(byte[] m)
+        {
+            lock (stateLock)
+            {
+                switch (m[0])
+                {
+                    case Msg.Enter: OnEnter((Side)m[1], Msg.U16(m, 2)); break;
+                    case Msg.Move: if (active) OnMove(Msg.I16(m, 1), Msg.I16(m, 3)); break;
+                    case Msg.Button: if (active) Button(m[1], m[2] != 0); break;
+                    case Msg.Wheel: if (active) Wheel(Msg.I16(m, 1), m[3] != 0); break;
+                    case Msg.Key: if (active) Key(Msg.U16(m, 1), Msg.U16(m, 3), m[5]); break;
+                    case Msg.ReleaseAll: active = false; ReleaseAll(); break;
+                }
+            }
+        }
+
+        void OnEnter(Side s, ushort ratio)
+        {
+            side = s;
+            var vs = Native.VirtualScreen();
+            switch (s)
+            {
+                case Side.Direita: posX = vs.Left + 2; posY = Msg.FromRatio(ratio, vs.Top, vs.Height); break;
+                case Side.Esquerda: posX = vs.Right - 3; posY = Msg.FromRatio(ratio, vs.Top, vs.Height); break;
+                case Side.Cima: posX = Msg.FromRatio(ratio, vs.Left, vs.Width); posY = vs.Bottom - 3; break;
+                default: posX = Msg.FromRatio(ratio, vs.Left, vs.Width); posY = vs.Top + 2; break;
+            }
+            active = true;
+            Log.W("ENTER lado={0} ratio={1} pos=({2},{3})", s, ratio, posX, posY);
+            MoveAbs(posX, posY);
+            Status("Em uso pelo mouse do PC", Tray.Blue);
+        }
+
+        void OnMove(int dx, int dy)
+        {
+            var vs = Native.VirtualScreen();
+            if (!simulate && (DateTime.UtcNow - lastMove).TotalMilliseconds > 150)
+            {
+                Native.POINT p;
+                if (Native.GetCursorPos(out p)) { posX = p.X; posY = p.Y; }
+            }
+            int tx = posX + dx, ty = posY + dy;
+            bool leave = false;
+            switch (side)
+            {
+                case Side.Direita: leave = tx < vs.Left; break;
+                case Side.Esquerda: leave = tx > vs.Right - 1; break;
+                case Side.Cima: leave = ty > vs.Bottom - 1; break;
+                default: leave = ty < vs.Top; break;
+            }
+            if (leave && buttonsDown.Count == 0)
+            {
+                ushort r = (side == Side.Direita || side == Side.Esquerda) ? Msg.Ratio(posY, vs.Top, vs.Height) : Msg.Ratio(posX, vs.Left, vs.Width);
+                active = false;
+                Log.W("LEAVE ratio={0} pos=({1},{2})", r, posX, posY);
+                var ch = chan;
+                if (ch != null) { try { ch.Send(Msg.MakeLeave(r)); } catch { } }
+                Status("Conectado (mouse no PC)", Tray.Green);
+                return;
+            }
+            posX = Math.Max(vs.Left, Math.Min(vs.Right - 1, tx));
+            posY = Math.Max(vs.Top, Math.Min(vs.Bottom - 1, ty));
+            if (simulate) Log.W("MOVE d=({0},{1}) pos=({2},{3})", dx, dy, posX, posY);
+            MoveAbs(posX, posY);
+            lastMove = DateTime.UtcNow;
+        }
+
+        // ---------- injecao de entrada
+        void SendOne(Native.INPUT i)
+        {
+            if (simulate) return;
+            if (Native.SendInput(1, new[] { i }, Marshal.SizeOf(typeof(Native.INPUT))) == 0)
+                Log.W("SendInput falhou (erro {0}) - janela de administrador em foco?", Marshal.GetLastWin32Error());
+        }
+
+        static Native.INPUT MouseInput(int dx, int dy, uint data, uint flags)
+        {
+            var i = new Native.INPUT { type = 0 };
+            i.u.mi.dx = dx; i.u.mi.dy = dy; i.u.mi.mouseData = data; i.u.mi.dwFlags = flags;
+            return i;
+        }
+
+        void MoveAbs(int x, int y)
+        {
+            var vs = Native.VirtualScreen();
+            int nx = (int)((long)(x - vs.Left) * 65535 / Math.Max(1, vs.Width - 1));
+            int ny = (int)((long)(y - vs.Top) * 65535 / Math.Max(1, vs.Height - 1));
+            SendOne(MouseInput(nx, ny, 0, 0x0001 | 0x8000 | 0x4000)); // MOVE | ABSOLUTE | VIRTUALDESK
+        }
+
+        void Button(byte b, bool down)
+        {
+            if (simulate) Log.W("BUTTON {0} {1}", b, down ? "down" : "up");
+            if (down) buttonsDown.Add(b); else buttonsDown.Remove(b);
+            uint flags; uint data = 0;
+            switch (b)
+            {
+                case 0: flags = down ? 0x0002u : 0x0004u; break;
+                case 1: flags = down ? 0x0008u : 0x0010u; break;
+                case 2: flags = down ? 0x0020u : 0x0040u; break;
+                default: flags = down ? 0x0080u : 0x0100u; data = b == 3 ? 1u : 2u; break;
+            }
+            SendOne(MouseInput(0, 0, data, flags));
+        }
+
+        void Wheel(int delta, bool horiz)
+        {
+            if (simulate) Log.W("WHEEL {0} {1}", delta, horiz ? "h" : "v");
+            SendOne(MouseInput(0, 0, unchecked((uint)delta), horiz ? 0x1000u : 0x0800u));
+        }
+
+        void Key(ushort vk, ushort scan, byte fl)
+        {
+            bool up = (fl & 1) != 0, ext = (fl & 2) != 0;
+            if (simulate) Log.W("KEY vk=0x{0:X2} scan=0x{1:X2} {2}{3}", vk, scan, up ? "up" : "down", ext ? " ext" : "");
+            if (up) keysDown.Remove(vk); else keysDown[vk] = new byte[] { (byte)scan, (byte)(scan >> 8), (byte)(ext ? 1 : 0) };
+            InjectKey(vk, scan, up, ext);
+        }
+
+        void InjectKey(ushort vk, ushort scan, bool up, bool ext)
+        {
+            var i = new Native.INPUT { type = 1 };
+            uint f = 0;
+            if (up) f |= 0x0002;
+            if (ext) f |= 0x0001;
+            // Teclas de midia/navegador vao por codigo virtual; o resto por scancode (tecla fisica)
+            bool useScan = scan != 0 && !(vk >= 0xA6 && vk <= 0xB7);
+            if (useScan) f |= 0x0008;
+            i.u.ki.wVk = useScan ? (ushort)0 : vk;
+            i.u.ki.wScan = scan;
+            i.u.ki.dwFlags = f;
+            SendOne(i);
+        }
+
+        void ReleaseAll()
+        {
+            lock (stateLock)
+            {
+                if (simulate && (keysDown.Count > 0 || buttonsDown.Count > 0))
+                    Log.W("RELEASEALL teclas={0} botoes={1}", keysDown.Count, buttonsDown.Count);
+                foreach (var kv in keysDown)
+                    InjectKey(kv.Key, (ushort)(kv.Value[0] | (kv.Value[1] << 8)), true, kv.Value[2] != 0);
+                keysDown.Clear();
+                foreach (var b in new List<byte>(buttonsDown)) Button(b, false);
+                buttonsDown.Clear();
+            }
+        }
+    }
+}

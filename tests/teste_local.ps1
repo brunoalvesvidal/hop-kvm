@@ -1,0 +1,118 @@
+﻿# Teste automatizado local: servidor + cliente simulado na mesma maquina.
+# O cliente (simular=1) nao injeta nada, apenas registra o que receberia.
+param([string]$Exe = "$PSScriptRoot\..\bin\Ponte.exe", [string]$Dir = "$env:TEMP\ponte_teste")
+
+$ErrorActionPreference = 'Stop'
+Add-Type @"
+using System; using System.Runtime.InteropServices;
+public static class T {
+  [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
+  [StructLayout(LayoutKind.Sequential)] struct MI { public int dx, dy; public uint data, flags, time; public IntPtr ex; }
+  [StructLayout(LayoutKind.Sequential)] struct KI { public ushort vk, scan; public uint flags, time; public IntPtr ex; }
+  [StructLayout(LayoutKind.Explicit)] struct U { [FieldOffset(0)] public MI mi; [FieldOffset(0)] public KI ki; }
+  [StructLayout(LayoutKind.Sequential)] struct INPUT { public uint type; public U u; }
+  [DllImport("user32.dll")] static extern uint SendInput(uint n, INPUT[] i, int sz);
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT p);
+  [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+  static void S(INPUT i) { SendInput(1, new[] { i }, Marshal.SizeOf(typeof(INPUT))); }
+  public static void Init() { SetProcessDPIAware(); }
+  public static void Move(int dx, int dy) { var i = new INPUT(); i.u.mi.dx = dx; i.u.mi.dy = dy; i.u.mi.flags = 1; S(i); }
+  public static void Btn(uint f) { var i = new INPUT(); i.u.mi.flags = f; S(i); }
+  public static void Wheel(int d) { var i = new INPUT(); i.u.mi.flags = 0x800; i.u.mi.data = unchecked((uint)d); S(i); }
+  public static void Key(ushort vk, bool up) { var i = new INPUT(); i.type = 1; i.u.ki.vk = vk; i.u.ki.flags = up ? 2u : 0u; S(i); }
+  public static string Pos() { POINT p; GetCursorPos(out p); return p.X + "," + p.Y; }
+}
+"@
+[T]::Init()
+
+$falhas = 0
+function Check($nome, $cond) {
+  if ($cond) { Write-Output "  OK    $nome" } else { Write-Output "  FALHA $nome"; $script:falhas++ }
+}
+function Wait-Log($file, $pattern, $ms = 4000) {
+  $sw = [Diagnostics.Stopwatch]::StartNew()
+  while ($sw.ElapsedMilliseconds -lt $ms) {
+    if ((Test-Path $file) -and (Select-String -Path $file -Pattern $pattern -Quiet)) { return $true }
+    Start-Sleep -Milliseconds 100
+  }
+  return $false
+}
+
+Get-Process Ponte -ErrorAction SilentlyContinue | Stop-Process -Force
+if (Test-Path $Dir) { Remove-Item $Dir -Recurse -Force }
+New-Item -ItemType Directory $Dir | Out-Null
+$sLog = "$Dir\server.log"; $cLog = "$Dir\client.log"; $noIni = "ini=$Dir\nao_existe.ini"
+$orig = [T]::Pos()
+
+$srv = Start-Process $Exe -PassThru -ArgumentList "modo=servidor", "senha=teste1234", "lado=direita", "porta=24890", "teste=1", "log=$sLog", $noIni
+$cli = Start-Process $Exe -PassThru -ArgumentList "modo=cliente", "senha=teste1234", "host=127.0.0.1", "porta=24890", "simular=1", "log=$cLog", $noIni
+try {
+  Write-Output "1) Conexao e autenticacao"
+  Check "cliente conectou" (Wait-Log $cLog "Conectado ao PC")
+  Check "servidor viu o cliente" (Wait-Log $sLog "Cliente conectado")
+
+  Write-Output "2) Mouse atravessa a borda direita"
+  [void][T]::SetCursorPos(1910, 500); Start-Sleep -Milliseconds 100
+  [T]::Move(30, 0)
+  Check "servidor passou o controle" (Wait-Log $sLog "controle passou para o cliente")
+  Check "cliente recebeu ENTER" (Wait-Log $cLog "ENTER lado=Direita")
+  Start-Sleep -Milliseconds 200
+  $p = [T]::Pos()
+  Check "cursor do PC preso no centro ($p)" ($p -eq "960,540")
+  if ($p -ne "960,540") { throw "Cursor nao foi capturado; abortando para nao clicar na tela" }
+
+  Write-Output "3) Movimento, cliques, roda e teclado sao repassados"
+  1..3 | ForEach-Object { [T]::Move(15, 7); Start-Sleep -Milliseconds 30 }
+  [T]::Btn(0x2); [T]::Btn(0x4)          # clique esquerdo
+  [T]::Wheel(120)
+  [T]::Key(0x7C, $false); [T]::Key(0x7C, $true)   # F13
+  [T]::Key(0xA0, $false); [T]::Key(0x7D, $false); [T]::Key(0x7D, $true); [T]::Key(0xA0, $true)  # Shift+F14
+  Check "cliente recebeu movimento" (Wait-Log $cLog "MOVE d=")
+  Check "cliente recebeu clique" (Wait-Log $cLog "BUTTON 0 up")
+  Check "cliente recebeu roda" (Wait-Log $cLog "WHEEL 120")
+  Check "cliente recebeu F13" (Wait-Log $cLog "KEY vk=0x7C .* up")
+  Check "cliente recebeu Shift+F14" (Wait-Log $cLog "KEY vk=0x7D .* down")
+  Check "cursor do PC continua no centro" ([T]::Pos() -eq "960,540")
+
+  Write-Output "4) Voltar pela borda esquerda do cliente"
+  [T]::Move(-200, 0)
+  Check "cliente enviou LEAVE" (Wait-Log $cLog "LEAVE")
+  Check "servidor retomou o controle" (Wait-Log $sLog "controle voltou ao PC em")
+  Start-Sleep -Milliseconds 100
+  $p = [T]::Pos(); $x = [int]$p.Split(',')[0]
+  Check "cursor reapareceu na borda direita ($p)" ($x -ge 1900)
+
+  Write-Output "5) Atalho Ctrl+Alt+P"
+  Start-Sleep -Milliseconds 400
+  [void][T]::SetCursorPos(1910, 300); Start-Sleep -Milliseconds 100; [T]::Move(30, 0)
+  Start-Sleep -Milliseconds 300; Check "entrou de novo" ((Select-String -Path $sLog -Pattern "controle passou para o cliente").Count -ge 2)
+  [T]::Key(0xA2, $false); [T]::Key(0xA4, $false); [T]::Key(0x50, $false)
+  Check "atalho devolveu o controle" (Wait-Log $sLog "Atalho Ctrl\+Alt\+P")
+  Check "cliente soltou Ctrl e Alt" (Wait-Log $cLog "RELEASEALL teclas=2")
+  [T]::Key(0x50, $true); [T]::Key(0xA4, $true); [T]::Key(0xA2, $true)
+
+  Write-Output "6) Queda da conexao devolve o mouse ao PC"
+  Start-Sleep -Milliseconds 400
+  [void][T]::SetCursorPos(1910, 700); Start-Sleep -Milliseconds 100; [T]::Move(30, 0)
+  Start-Sleep -Milliseconds 300
+  Stop-Process -Id $cli.Id -Force
+  Check "servidor detectou a queda e liberou o mouse" (Wait-Log $sLog "conexao perdida, controle voltou ao PC" 7000)
+  Start-Sleep -Milliseconds 200
+  [T]::Move(-100, 0); Start-Sleep -Milliseconds 100
+  Check "mouse local voltou a funcionar ($([T]::Pos()))" ([T]::Pos() -ne "960,540")
+
+  Write-Output "7) Senha errada e recusada"
+  $bad = Start-Process $Exe -PassThru -ArgumentList "modo=cliente", "senha=errada99", "host=127.0.0.1", "porta=24890", "simular=1", "log=$Dir\bad.log", $noIni
+  Check "cliente com senha errada foi recusado" (Wait-Log "$Dir\bad.log" "Senha incorreta")
+  Check "servidor registrou a recusa" (Wait-Log $sLog "Conexao recusada")
+  Stop-Process -Id $bad.Id -Force
+}
+finally {
+  Get-Process Ponte -ErrorAction SilentlyContinue | Stop-Process -Force
+  $o = $orig.Split(','); [T]::SetCursorPos([int]$o[0], [int]$o[1])
+}
+Write-Output ""
+Write-Output ("Resultado: " + $(if ($falhas -eq 0) { "TODOS OS TESTES PASSARAM" } else { "$falhas FALHA(S)" }))
+Write-Output "Logs em $Dir"
+

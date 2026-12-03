@@ -1,0 +1,19 @@
+# Saida da compilacao (o .exe e gerado pelo build.bat)
+bin/
+obj/
+*.exe
+*.pdb
+
+# Configuracao local: contem a senha
+ponte.ini
+
+# Logs
+*.log
+
+# Editores / SO
+.vs/
+.vscode/
+*.suo
+*.user
+Thumbs.db
+desktop.ini

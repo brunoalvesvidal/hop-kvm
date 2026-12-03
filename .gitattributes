@@ -1,0 +1,7 @@
+# Projeto exclusivo para Windows: arquivos de texto com CRLF (o cmd exige CRLF nos .bat).
+* text=auto eol=crlf
+
+*.exe binary
+*.ico binary
+*.png binary
+*.gif binary

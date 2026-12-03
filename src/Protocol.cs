@@ -1,0 +1,56 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+
+namespace Ponte
+{
+    // Lado = onde o CLIENTE fica em relacao ao servidor.
+    enum Side : byte { Direita = 0, Esquerda = 1, Cima = 2, Baixo = 3 }
+
+    static class Msg
+    {
+        public const byte Move = 1, Button = 2, Wheel = 3, Key = 4, Enter = 5, Leave = 6, Ping = 7, ReleaseAll = 8;
+
+        public static byte[] MakeMove(int dx, int dy) { return new byte[] { Move, (byte)dx, (byte)(dx >> 8), (byte)dy, (byte)(dy >> 8) }; }
+        public static byte[] MakeButton(byte btn, bool down) { return new byte[] { Button, btn, (byte)(down ? 1 : 0) }; }
+        public static byte[] MakeWheel(int delta, bool horiz) { return new byte[] { Wheel, (byte)delta, (byte)(delta >> 8), (byte)(horiz ? 1 : 0) }; }
+        public static byte[] MakeKey(ushort vk, ushort scan, bool up, bool ext)
+        {
+            return new byte[] { Key, (byte)vk, (byte)(vk >> 8), (byte)scan, (byte)(scan >> 8), (byte)((up ? 1 : 0) | (ext ? 2 : 0)) };
+        }
+        public static byte[] MakeEnter(Side s, ushort ratio) { return new byte[] { Enter, (byte)s, (byte)ratio, (byte)(ratio >> 8) }; }
+        public static byte[] MakeLeave(ushort ratio) { return new byte[] { Leave, (byte)ratio, (byte)(ratio >> 8) }; }
+        public static short I16(byte[] b, int o) { return (short)(b[o] | (b[o + 1] << 8)); }
+        public static ushort U16(byte[] b, int o) { return (ushort)(b[o] | (b[o + 1] << 8)); }
+
+        public static ushort Ratio(int v, int start, int len)
+        {
+            if (len <= 1) return 0;
+            long r = (long)(v - start) * 65535 / (len - 1);
+            return (ushort)Math.Max(0, Math.Min(65535, r));
+        }
+        public static int FromRatio(ushort r, int start, int len) { return start + (int)((long)r * (len - 1) / 65535); }
+
+        public static Side ParseSide(string s)
+        {
+            switch ((s ?? "").ToLowerInvariant())
+            {
+                case "esquerda": return Side.Esquerda;
+                case "cima": return Side.Cima;
+                case "baixo": return Side.Baixo;
+                default: return Side.Direita;
+            }
+        }
+    }
+}

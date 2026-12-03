@@ -1,0 +1,13 @@
+# Ponte de Perifericos - configuracao
+# Copie para bin\ponte.ini (ao lado do Ponte.exe) ou apenas abra o Ponte.exe:
+# sem ponte.ini, ele mostra uma tela de configuracao e cria o arquivo.
+
+# modo: servidor (PC com mouse e teclado) ou cliente (o outro computador)
+modo=servidor
+# senha: tem que ser IGUAL nos dois computadores (minimo 4 caracteres)
+senha=troque-esta-senha
+# lado (so no servidor): onde o outro computador fica em relacao a este: direita, esquerda, cima, baixo
+lado=direita
+# host (so no cliente): IP do servidor. Vazio = encontrar automaticamente na rede
+host=
+porta=24800
