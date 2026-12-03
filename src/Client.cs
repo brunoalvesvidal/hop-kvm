@@ -21,6 +21,13 @@ namespace Ponte
         readonly string host;
         readonly bool simulate;
         readonly byte[] pk;
+        readonly Config cfg;
+
+        // audio: enviado so quando ligado aqui E o servidor pediu (mensagem Hello)
+        volatile bool audioOn, serverWantsAudio, muteSpeakers;
+        bool mutedByUs;
+        IAudioSource audioSource;
+        readonly object audioLock = new object();
 
         volatile bool active;
         volatile Channel chan;
@@ -42,6 +49,9 @@ namespace Ponte
             host = c.Get("host", "");
             simulate = c.GetBool("simular");
             pk = Crypto.PasswordKey(c.Get("senha", ""));
+            cfg = c;
+            audioOn = c.Get("audio", "1") != "0";
+            muteSpeakers = c.Get("silenciar_local", "1") != "0";
         }
 
         public void Run()
@@ -54,9 +64,33 @@ namespace Ponte
             menu.Items.Add(new ToolStripMenuItem("Ponte de Perifericos - cliente") { Enabled = false });
             menu.Items.Add(statusItem);
             menu.Items.Add(new ToolStripSeparator());
+            var audioItem = new ToolStripMenuItem("Enviar o som para o PC") { CheckOnClick = true, Checked = audioOn };
+            audioItem.CheckedChanged += delegate
+            {
+                audioOn = audioItem.Checked;
+                Log.W("Envio de som: {0}", audioOn ? "ligado" : "desligado");
+                cfg.V["audio"] = audioOn ? "1" : "0";
+                try { cfg.Save(); } catch (Exception e) { Log.W("Nao consegui salvar ponte.ini: {0}", e.Message); }
+                UpdateAudio();
+            };
+            menu.Items.Add(audioItem);
+            var muteItem = new ToolStripMenuItem("Silenciar os alto-falantes deste computador enquanto envia") { CheckOnClick = true, Checked = muteSpeakers };
+            muteItem.CheckedChanged += delegate
+            {
+                muteSpeakers = muteItem.Checked;
+                cfg.V["silenciar_local"] = muteSpeakers ? "1" : "0";
+                try { cfg.Save(); } catch { }
+                lock (audioLock) { if (audioSource != null) ApplyLocalMute(muteSpeakers); }
+            };
+            menu.Items.Add(muteItem);
             menu.Items.Add("Abrir log", null, delegate { try { Process.Start("notepad.exe", "\"" + Log.PathName + "\""); } catch { } });
-            menu.Items.Add("Sair", null, delegate { tray.Visible = false; ReleaseAll(); Environment.Exit(0); });
+            menu.Items.Add("Sair", null, delegate { tray.Visible = false; ReleaseAll(); lock (audioLock) ApplyLocalMute(false); Environment.Exit(0); });
             tray = new NotifyIcon { Icon = Tray.Gray, Visible = true, ContextMenuStrip = menu, Text = "Ponte de Perifericos" };
+            if (File.Exists(MuteMarker))
+            {
+                try { CoreAudio.SetMute(false); File.Delete(MuteMarker); Log.W("Audio: desfeito o mudo deixado por uma execucao anterior"); }
+                catch (Exception e) { Log.W("Audio: nao consegui desfazer o mudo anterior: {0}", e.Message); }
+            }
             new Thread(ConnectLoop) { IsBackground = true, Name = "connect" }.Start();
             Application.Run();
         }
@@ -100,6 +134,8 @@ namespace Ponte
                     else if (t != null) { try { t.Close(); } catch { } }
                     active = false;
                     ReleaseAll();
+                    serverWantsAudio = false;
+                    UpdateAudio();
                 }
                 Thread.Sleep(wait);
             }
@@ -143,6 +179,61 @@ namespace Ponte
             catch { ch.Close(); }
         }
 
+        // ---------- audio
+        void UpdateAudio()
+        {
+            lock (audioLock)
+            {
+                var ch = chan;
+                bool want = audioOn && serverWantsAudio && ch != null;
+                if (want && audioSource == null)
+                {
+                    audioSource = cfg.Get("audio_fonte", "") == "tom" ? (IAudioSource)new ToneSource() : new LoopbackCapture();
+                    audioSource.Start(delegate (int rate) { SendAudio(ch, Msg.MakeAudioFormat(rate)); },
+                                      delegate (byte[] pcm) { SendAudio(ch, Msg.MakeAudioData(pcm)); });
+                    Log.W("Audio: enviando o som para o PC");
+                    if (muteSpeakers) ApplyLocalMute(true);
+                }
+                else if (!want && audioSource != null)
+                {
+                    audioSource.Stop();
+                    audioSource = null;
+                    Log.W("Audio: envio parado");
+                    ApplyLocalMute(false);
+                }
+            }
+        }
+
+        // Silencia os alto-falantes locais (a captura por loopback continua recebendo o som).
+        // So desfaz o mudo que este programa colocou.
+        // Um arquivo-marca registra que o mudo foi colocado por este programa: se ele for fechado a forca,
+        // a proxima execucao desfaz o mudo.
+        static string MuteMarker { get { return Path.Combine(Path.GetDirectoryName(Path.GetFullPath(Log.PathName)), "ponte.mudo"); } }
+
+        void ApplyLocalMute(bool mute)
+        {
+            try
+            {
+                if (mute && !mutedByUs && !CoreAudio.GetMute())
+                {
+                    File.WriteAllText(MuteMarker, "mudo colocado pela Ponte de Perifericos");
+                    CoreAudio.SetMute(true); mutedByUs = true; Log.W("Audio: alto-falantes locais silenciados");
+                }
+                else if (!mute && mutedByUs)
+                {
+                    CoreAudio.SetMute(false); mutedByUs = false; Log.W("Audio: alto-falantes locais reativados");
+                    try { File.Delete(MuteMarker); } catch { }
+                }
+            }
+            catch (Exception e) { Log.W("Audio: nao consegui mudar o mudo: {0}", e.Message); }
+        }
+
+        static void SendAudio(Channel ch, byte[] m)
+        {
+            if (ch.Closed) return;
+            try { ch.Send(m); } catch { ch.Close(); }
+        }
+
         // ---------- tratamento das mensagens
         void Handle(byte[] m)
         {
@@ -156,6 +247,7 @@ namespace Ponte
                     case Msg.Wheel: if (active) Wheel(Msg.I16(m, 1), m[3] != 0); break;
                     case Msg.Key: if (active) Key(Msg.U16(m, 1), Msg.U16(m, 3), m[5]); break;
                     case Msg.ReleaseAll: active = false; ReleaseAll(); break;
+                    case Msg.Hello: serverWantsAudio = (m[1] & Msg.FeatureAudio) != 0; UpdateAudio(); break;
                 }
             }
         }

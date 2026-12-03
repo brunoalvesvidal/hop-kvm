@@ -21,6 +21,9 @@ namespace Ponte
         readonly int port;
         readonly bool acceptInjected;
         readonly byte[] pk;
+        readonly Config cfg;
+        volatile bool audioOn;
+        readonly AudioPlayer player = new AudioPlayer();
 
         volatile bool remote;
         volatile Channel chan;
@@ -41,6 +44,8 @@ namespace Ponte
             port = c.GetInt("porta", 24800);
             acceptInjected = c.GetBool("teste");
             pk = Crypto.PasswordKey(c.Get("senha", ""));
+            cfg = c;
+            audioOn = c.Get("audio", "1") != "0";
         }
 
         public void Run()
@@ -55,6 +60,9 @@ namespace Ponte
             menu.Items.Add(statusItem);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("Voltar ao PC  (Ctrl+Alt+P)", null, delegate { ReturnLocal(enterRatio, null); });
+            var audioItem = new ToolStripMenuItem("Tocar o som do outro computador") { CheckOnClick = true, Checked = audioOn };
+            audioItem.CheckedChanged += delegate { SetAudio(audioItem.Checked); };
+            menu.Items.Add(audioItem);
             menu.Items.Add("Abrir log", null, delegate { try { Process.Start("notepad.exe", "\"" + Log.PathName + "\""); } catch { } });
             menu.Items.Add("Sair", null, delegate { Exit(); });
             tray = new NotifyIcon { Icon = Tray.Gray, Visible = true, ContextMenuStrip = menu, Text = "Ponte de Perifericos" };
@@ -70,6 +78,18 @@ namespace Ponte
             recenter = new System.Windows.Forms.Timer { Interval = 250 };
             recenter.Tick += delegate { if (remote) { var c = Center(); Native.SetCursorPos(c.X, c.Y); } };
             recenter.Start();
+
+            player.Start();
+            var audioStats = new System.Windows.Forms.Timer { Interval = 30000 };
+            long lastReceived = 0;
+            audioStats.Tick += delegate
+            {
+                if (player.BytesReceived == lastReceived) return;
+                lastReceived = player.BytesReceived;
+                Log.W("Audio: recebidos {0} KB, tocados {1} quadros, descartados {2} KB, interrupcoes {3}",
+                    player.BytesReceived / 1024, player.FramesPlayed, player.BytesDropped / 1024, player.Underruns);
+            };
+            audioStats.Start();
 
             StartThread(ListenLoop, "listen");
             StartThread(BeaconLoop, "beacon");
@@ -88,6 +108,16 @@ namespace Ponte
             var c = chan; if (c != null) c.Close();
             Application.Exit();
             Environment.Exit(0);
+        }
+
+        void SetAudio(bool on)
+        {
+            audioOn = on;
+            if (!on) player.Clear();
+            Enqueue(Msg.MakeHello(on ? Msg.FeatureAudio : (byte)0));
+            Log.W("Audio do outro computador: {0}", on ? "ligado" : "desligado");
+            cfg.V["audio"] = on ? "1" : "0";
+            try { cfg.Save(); } catch (Exception e) { Log.W("Nao consegui salvar ponte.ini: {0}", e.Message); }
         }
 
         static void StartThread(ThreadStart f, string name) { new Thread(f) { IsBackground = true, Name = name }.Start(); }
@@ -272,13 +302,16 @@ namespace Ponte
                 chan = ch;
                 if (old != null) { Log.W("Substituindo conexao anterior {0}", old.Peer); Disconnected(old); }
                 Log.W("Cliente conectado: {0}", ch.Peer);
+                ch.Queue.Add(Msg.MakeHello(audioOn ? Msg.FeatureAudio : (byte)0));
                 UI(UpdateStatus);
                 var c2 = ch;
                 StartThread(delegate { SenderLoop(c2); }, "sender");
                 while (true)
                 {
                     var m = ch.Receive();
-                    if (m[0] == Msg.Leave)
+                    if (m[0] == Msg.AudioData) { if (audioOn) player.Push(m, 1); }
+                    else if (m[0] == Msg.AudioFormat) player.SetFormat(Msg.I32(m, 1));
+                    else if (m[0] == Msg.Leave)
                     {
                         ushort r = Msg.U16(m, 1);
                         UI(delegate { ReturnLocal(r, c2); });
@@ -343,6 +376,7 @@ namespace Ponte
 #pragma warning restore 420
             {
                 Log.W("Sem cliente conectado.");
+                player.Clear();
                 UI(delegate
                 {
                     if (remote)

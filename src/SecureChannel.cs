@@ -177,7 +177,7 @@ namespace Ponte
         {
             var hdr = ReadExact(2);
             int len = hdr[0] | (hdr[1] << 8);
-            if (len == 0 || len > 1024) throw new IOException("quadro invalido");
+            if (len == 0 || len > 16384) throw new IOException("quadro invalido");
             var ct = ReadExact(len);
             var tag = ReadExact(16);
             var mac = Crypto.Hmac(macInKey, BitConverter.GetBytes(seqIn++), hdr, ct);

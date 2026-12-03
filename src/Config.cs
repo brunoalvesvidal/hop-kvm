@@ -62,6 +62,10 @@ namespace Ponte
             sb.AppendLine("# host (so no cliente): IP do servidor. Vazio = encontrar automaticamente na rede");
             sb.AppendLine("host=" + Get("host", ""));
             sb.AppendLine("porta=" + Get("porta", "24800"));
+            sb.AppendLine("# audio: 1 = levar o som do cliente para o fone do PC, 0 = desligado");
+            sb.AppendLine("audio=" + Get("audio", "1"));
+            sb.AppendLine("# silenciar_local (so no cliente): 1 = deixa os alto-falantes do cliente no mudo enquanto envia o som");
+            sb.AppendLine("silenciar_local=" + Get("silenciar_local", "1"));
             File.WriteAllText(FilePath, sb.ToString(), new UTF8Encoding(false));
         }
     }

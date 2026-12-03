@@ -21,6 +21,20 @@ namespace Ponte
     static class Msg
     {
         public const byte Move = 1, Button = 2, Wheel = 3, Key = 4, Enter = 5, Leave = 6, Ping = 7, ReleaseAll = 8;
+        // Audio (cliente -> servidor). Hello: servidor anuncia recursos logo apos o handshake.
+        public const byte Hello = 9, AudioFormat = 10, AudioData = 11;
+        public const byte FeatureAudio = 1;
+
+        public static byte[] MakeHello(byte features) { return new byte[] { Hello, features }; }
+        public static byte[] MakeAudioFormat(int rate) { return new byte[] { AudioFormat, (byte)rate, (byte)(rate >> 8), (byte)(rate >> 16), (byte)(rate >> 24) }; }
+        public static byte[] MakeAudioData(byte[] pcm)
+        {
+            var m = new byte[pcm.Length + 1];
+            m[0] = AudioData;
+            Buffer.BlockCopy(pcm, 0, m, 1, pcm.Length);
+            return m;
+        }
+        public static int I32(byte[] b, int o) { return b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24); }
 
         public static byte[] MakeMove(int dx, int dy) { return new byte[] { Move, (byte)dx, (byte)(dx >> 8), (byte)dy, (byte)(dy >> 8) }; }
         public static byte[] MakeButton(byte btn, bool down) { return new byte[] { Button, btn, (byte)(down ? 1 : 0) }; }

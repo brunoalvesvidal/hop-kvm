@@ -20,7 +20,7 @@ namespace Ponte
 {
     static class Program
     {
-        public const string Versao = "1.0";
+        public const string Versao = "1.1";
         public static Config Cfg;
 
         [STAThread]
@@ -34,6 +34,14 @@ namespace Ponte
             Application.SetCompatibleTextRenderingDefault(false);
 
             string modo = Cfg.Get("modo", "").ToLowerInvariant();
+            if (modo == "diag-audio")
+            {
+                // Ponte.exe modo=diag-audio [mudo=1] [silencioso=1]: mostra a saida de som e mede o que esta tocando
+                string r = AudioDiag.Run(Cfg.GetBool("mudo"));
+                Log.W("Diagnostico de audio:\r\n{0}", r);
+                if (!Cfg.GetBool("silencioso")) MessageBox.Show(r, "Ponte de Perifericos - diagnostico de audio");
+                return 0;
+            }
             if (modo != "servidor" && modo != "cliente")
             {
                 if (!SetupForm.Run(Cfg)) return 1;

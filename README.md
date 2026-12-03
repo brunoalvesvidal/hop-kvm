@@ -3,7 +3,7 @@
 Use o mouse e o teclado de um PC para controlar outro computador Windows pela rede,
 como se fossem um monitor extra: leve o cursor até a borda da tela e ele passa para o outro computador.
 
-> Status: v1.0, mouse e teclado funcionando entre um PC de mesa e um notebook.
+> Status: v1.1, mouse, teclado e som do notebook no fone do PC.
 > Próximos passos em [`docs/roadmap.md`](docs/roadmap.md).
 
 ## O que faz
@@ -14,7 +14,9 @@ como se fossem um monitor extra: leve o cursor até a borda da tela e ele passa 
 - Se a conexão cair, mouse e teclado voltam ao PC automaticamente.
 - O notebook encontra o PC sozinho na rede local (descoberta por broadcast UDP).
 - Conexão autenticada por senha e criptografada (AES-256-CTR + HMAC-SHA256).
-- Um único `.exe` de ~40 KB, sem instalação e sem dependências.
+- **Som:** o que toca no outro computador sai no fone/caixa de som do PC (e os alto-falantes do outro
+  computador ficam no mudo enquanto isso, para não ouvir em dobro).
+- Um único `.exe` de ~60 KB, sem instalação e sem dependências.
 
 ## Requisitos
 
@@ -45,6 +47,21 @@ O ícone na bandeja do Windows mostra o estado: cinza (aguardando), verde (conec
 azul (controlando o outro computador) e vermelho (senha errada). Com o botão direito você vê
 o status, abre o log ou sai.
 
+### Som
+
+O cliente captura tudo o que está tocando na saída de som dele (loopback do WASAPI) e envia ao PC,
+que toca na saída padrão (ex.: o headset). Liga/desliga pelo menu da bandeja nos dois lados:
+
+- No PC: *Tocar o som do outro computador* (`audio=` no `ponte.ini`).
+- No cliente: *Enviar o som para o PC* (`audio=`) e *Silenciar os alto-falantes deste computador enquanto
+  envia* (`silenciar_local=`). O mudo é desfeito ao desligar o envio, ao sair ou se a conexão cair.
+
+O volume é controlado no PC. Atraso típico: ~100 ms (bom para música e chamadas; em vídeo pode haver
+um leve atraso da voz em relação à imagem).
+
+Para diagnosticar o som: `Ponte.exe modo=diag-audio` mostra a saída padrão, o formato e o nível do que
+está tocando.
+
 **Iniciar com o Windows:** `Win+R` → `shell:startup` → coloque ali um atalho para o `Ponte.exe`.
 
 ### Levar o programa para o outro computador
@@ -71,6 +88,10 @@ repasse de mouse e teclado, retorno, atalho de emergência, queda de conexão e 
 - `Ctrl+Alt+Del` e `Win+L` não podem ser repassados (protegidos pelo Windows).
 - O teclado é enviado por tecla física (scancode): use o mesmo layout nos dois computadores (ex.: ABNT2).
 - O cursor do PC fica parado no centro da tela enquanto controla o outro computador.
+- Som: os relógios das duas placas de som nunca são idênticos; para o atraso não crescer, o PC descarta
+  um pedacinho de áudio quando acumula mais de 200 ms (um estalo raro em sessões longas).
+- Se o programa do cliente for fechado à força (Gerenciador de Tarefas), o mudo que ele colocou nos
+  alto-falantes só é desfeito na próxima vez que ele abrir (ou pelo ícone de volume do Windows).
 
 ## Documentação
 

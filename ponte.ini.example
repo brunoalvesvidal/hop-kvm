@@ -11,3 +11,7 @@ lado=direita
 # host (so no cliente): IP do servidor. Vazio = encontrar automaticamente na rede
 host=
 porta=24800
+# audio: 1 = levar o som do cliente para o fone do PC, 0 = desligado
+audio=1
+# silenciar_local (so no cliente): 1 = deixa os alto-falantes do cliente no mudo enquanto envia o som
+silenciar_local=1

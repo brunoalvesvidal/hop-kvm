@@ -18,6 +18,7 @@ Um único executável (`Ponte.exe`) com dois modos, definidos em `ponte.ini`:
 | `src/SecureChannel.cs` | Handshake por senha, AES-256-CTR, HMAC-SHA256 e enquadramento TCP |
 | `src/Server.cs` | Hooks de baixo nível, detecção de borda, envio e descoberta UDP |
 | `src/Client.cs` | Conexão/reconexão, descoberta, injeção de mouse e teclado |
+| `src/Audio.cs` | Interop WASAPI, captura por loopback, gerador de tom (testes), reprodução com fila e diagnóstico |
 | `src/TrayIcons.cs` | Ícones da bandeja |
 | `src/SetupForm.cs` | Tela de configuração da primeira execução |
 
@@ -41,6 +42,19 @@ Um único executável (`Ponte.exe`) com dois modos, definidos em `ponte.ini`:
 - O teclado usa scancode (tecla física); teclas de mídia usam código virtual.
 - Ao ultrapassar a borda de volta, envia `Leave` com a posição relativa ao longo da borda.
 - Quando recebe `ReleaseAll` ou perde a conexão, solta todas as teclas e botões pressionados.
+
+## Som
+
+- **Cliente:** `LoopbackCapture` abre a saída padrão em modo loopback (`AUDCLNT_STREAMFLAGS_LOOPBACK`) no
+  formato de mixagem do Windows, lê pacotes a cada ~10 ms e converte para PCM 16 bits estéreo. Se a saída
+  padrão mudar, reabre. Opcionalmente põe a saída local no mudo: o loopback é capturado antes do volume/mudo
+  do dispositivo (verificado: o nível capturado é o mesmo com a saída no mudo).
+- **Servidor:** `AudioPlayer` abre a saída padrão com `AUTOCONVERTPCM | SRC_DEFAULT_QUALITY` (o Windows
+  converte a taxa se precisar). Acumula 50 ms antes de começar, mantém ~30 ms no dispositivo e descarta o
+  excesso acima de 200 ms, o que absorve a variação do Wi-Fi e a diferença entre os relógios das placas.
+- As threads de áudio usam `timeBeginPeriod(1)` para o `Sleep` ter resolução de 1 ms.
+- O envio só começa depois que o servidor anuncia suporte (`Hello`), então versões antigas continuam
+  compatíveis. O áudio vai do cliente para o servidor, a direção oposta à do mouse: não atrasa o mouse.
 
 ## Protocolo
 
@@ -66,7 +80,7 @@ Chaves por direção (`s2c`, `c2s`): `enc = HMAC(sessao, "enc dir")`, `mac = HMA
 len(2, LE) || AES-256-CTR(payload) || HMAC-SHA256(mac, seq(8) || len || cifrado)[0..16]
 ```
 
-`seq` é um contador implícito por direção (protege contra repetição e reordenação).
+`seq` é um contador implícito por direção (protege contra repetição e reordenação). Payload máximo: 16 KB.
 
 ### Mensagens (payload)
 
@@ -80,6 +94,9 @@ len(2, LE) || AES-256-CTR(payload) || HMAC-SHA256(mac, seq(8) || len || cifrado)
 | Leave | 6 | ratio uint16 | C→S |
 | Ping | 7 | — | ambos, a cada 1 s (timeout de 5 s) |
 | ReleaseAll | 8 | — | S→C |
+| Hello | 9 | recursos (bit0 = aceita áudio) | S→C, após o handshake e ao ligar/desligar o som |
+| AudioFormat | 10 | taxa uint32 (PCM 16 bits estéreo) | C→S, antes dos dados |
+| AudioData | 11 | amostras PCM 16 bits estéreo intercaladas | C→S, ~10 ms por mensagem |
 
 `lado` = onde o cliente fica em relação ao servidor (0 direita, 1 esquerda, 2 cima, 3 baixo).
 `ratio` = posição ao longo da borda, de 0 a 65535.
@@ -92,3 +109,7 @@ Além das chaves do `ponte.ini`, aceitos como argumentos `chave=valor`:
 - `log=<caminho>`: grava o log em outro arquivo.
 - `teste=1` (servidor): aceita eventos injetados (usado pelos testes automatizados).
 - `simular=1` (cliente): não injeta nada, só registra os eventos no log.
+- `audio_fonte=tom` (cliente): envia bipes de 440 Hz em vez do som capturado (evita realimentação nos testes
+  locais).
+- `modo=diag-audio [mudo=1] [silencioso=1]`: mostra a saída padrão e mede o nível do que está tocando;
+  com `mudo=1` mede também com a saída no mudo.

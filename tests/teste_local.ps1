@@ -46,7 +46,7 @@ $sLog = "$Dir\server.log"; $cLog = "$Dir\client.log"; $noIni = "ini=$Dir\nao_exi
 $orig = [T]::Pos()
 
 $srv = Start-Process $Exe -PassThru -ArgumentList "modo=servidor", "senha=teste1234", "lado=direita", "porta=24890", "teste=1", "log=$sLog", $noIni
-$cli = Start-Process $Exe -PassThru -ArgumentList "modo=cliente", "senha=teste1234", "host=127.0.0.1", "porta=24890", "simular=1", "log=$cLog", $noIni
+$cli = Start-Process $Exe -PassThru -ArgumentList "modo=cliente", "senha=teste1234", "host=127.0.0.1", "porta=24890", "simular=1", "audio=0", "log=$cLog", $noIni
 try {
   Write-Output "1) Conexao e autenticacao"
   Check "cliente conectou" (Wait-Log $cLog "Conectado ao PC")
@@ -103,10 +103,19 @@ try {
   Check "mouse local voltou a funcionar ($([T]::Pos()))" ([T]::Pos() -ne "960,540")
 
   Write-Output "7) Senha errada e recusada"
-  $bad = Start-Process $Exe -PassThru -ArgumentList "modo=cliente", "senha=errada99", "host=127.0.0.1", "porta=24890", "simular=1", "log=$Dir\bad.log", $noIni
+  $bad = Start-Process $Exe -PassThru -ArgumentList "modo=cliente", "senha=errada99", "host=127.0.0.1", "porta=24890", "simular=1", "audio=0", "log=$Dir\bad.log", $noIni
   Check "cliente com senha errada foi recusado" (Wait-Log "$Dir\bad.log" "Senha incorreta")
   Check "servidor registrou a recusa" (Wait-Log $sLog "Conexao recusada")
   Stop-Process -Id $bad.Id -Force
+
+  Write-Output "8) Audio do cliente toca no PC (bipes de teste por ~3 s)"
+  $aud = Start-Process $Exe -PassThru -ArgumentList "modo=cliente", "senha=teste1234", "host=127.0.0.1", "porta=24890", "simular=1", "audio_fonte=tom", "silenciar_local=0", "log=$Dir\audio.log", $noIni
+  Check "cliente comecou a enviar o som" (Wait-Log "$Dir\audio.log" "Audio: enviando o som para o PC")
+  Check "servidor recebeu o formato" (Wait-Log $sLog "Audio: recebendo 48000 Hz")
+  Check "servidor abriu a saida de som" (Wait-Log $sLog "Audio: tocando em")
+  Start-Sleep -Seconds 2
+  Stop-Process -Id $aud.Id -Force
+  Check "servidor sem erros de audio" (-not (Select-String -Path $sLog -Pattern "Audio \(reproducao\)" -Quiet))
 }
 finally {
   Get-Process Ponte -ErrorAction SilentlyContinue | Stop-Process -Force
