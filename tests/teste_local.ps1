@@ -15,6 +15,7 @@ public static class T {
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT p);
   [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern int GetSystemMetrics(int i);
   static void S(INPUT i) { SendInput(1, new[] { i }, Marshal.SizeOf(typeof(INPUT))); }
   public static void Init() { SetProcessDPIAware(); }
   public static void Move(int dx, int dy) { var i = new INPUT(); i.u.mi.dx = dx; i.u.mi.dy = dy; i.u.mi.flags = 1; S(i); }
@@ -25,6 +26,11 @@ public static class T {
 }
 "@
 [T]::Init()
+# Area de trabalho virtual (todos os monitores), igual ao que o Ponte.exe usa
+$vsL = [T]::GetSystemMetrics(76); $vsT = [T]::GetSystemMetrics(77); $vsW = [T]::GetSystemMetrics(78); $vsH = [T]::GetSystemMetrics(79)
+$edgeX = $vsL + $vsW - 3                                   # perto da borda direita
+$centro = "$($vsL + [int][Math]::Floor($vsW / 2)),$($vsT + [int][Math]::Floor($vsH / 2))"
+function Y($frac) { return $vsT + [int]($vsH * $frac) }
 
 $falhas = 0
 function Check($nome, $cond) {
@@ -53,14 +59,14 @@ try {
   Check "servidor viu o cliente" (Wait-Log $sLog "Cliente conectado")
 
   Write-Output "2) Mouse atravessa a borda direita"
-  [void][T]::SetCursorPos(1910, 500); Start-Sleep -Milliseconds 100
+  [void][T]::SetCursorPos($edgeX, (Y 0.46)); Start-Sleep -Milliseconds 100
   [T]::Move(30, 0)
   Check "servidor passou o controle" (Wait-Log $sLog "controle passou para o cliente")
   Check "cliente recebeu ENTER" (Wait-Log $cLog "ENTER lado=Direita")
   Start-Sleep -Milliseconds 200
   $p = [T]::Pos()
-  Check "cursor do PC preso no centro ($p)" ($p -eq "960,540")
-  if ($p -ne "960,540") { throw "Cursor nao foi capturado; abortando para nao clicar na tela" }
+  Check "cursor do PC preso no centro ($p)" ($p -eq $centro)
+  if ($p -ne $centro) { throw "Cursor nao foi capturado; abortando para nao clicar na tela" }
 
   Write-Output "3) Movimento, cliques, roda e teclado sao repassados"
   1..3 | ForEach-Object { [T]::Move(15, 7); Start-Sleep -Milliseconds 30 }
@@ -73,7 +79,7 @@ try {
   Check "cliente recebeu roda" (Wait-Log $cLog "WHEEL 120")
   Check "cliente recebeu F13" (Wait-Log $cLog "KEY vk=0x7C .* up")
   Check "cliente recebeu Shift+F14" (Wait-Log $cLog "KEY vk=0x7D .* down")
-  Check "cursor do PC continua no centro" ([T]::Pos() -eq "960,540")
+  Check "cursor do PC continua no centro" ([T]::Pos() -eq $centro)
 
   Write-Output "4) Voltar pela borda esquerda do cliente"
   [T]::Move(-200, 0)
@@ -81,11 +87,11 @@ try {
   Check "servidor retomou o controle" (Wait-Log $sLog "controle voltou ao PC em")
   Start-Sleep -Milliseconds 100
   $p = [T]::Pos(); $x = [int]$p.Split(',')[0]
-  Check "cursor reapareceu na borda direita ($p)" ($x -ge 1900)
+  Check "cursor reapareceu na borda direita ($p)" ($x -ge $vsL + $vsW - 20)
 
   Write-Output "5) Atalho Ctrl+Alt+P"
   Start-Sleep -Milliseconds 400
-  [void][T]::SetCursorPos(1910, 300); Start-Sleep -Milliseconds 100; [T]::Move(30, 0)
+  [void][T]::SetCursorPos($edgeX, (Y 0.28)); Start-Sleep -Milliseconds 100; [T]::Move(30, 0)
   Start-Sleep -Milliseconds 300; Check "entrou de novo" ((Select-String -Path $sLog -Pattern "controle passou para o cliente").Count -ge 2)
   [T]::Key(0xA2, $false); [T]::Key(0xA4, $false); [T]::Key(0x50, $false)
   Check "atalho devolveu o controle" (Wait-Log $sLog "Atalho Ctrl\+Alt\+P")
@@ -94,7 +100,7 @@ try {
 
   Write-Output "6) Vigia reinstala os hooks se o Windows desliga-los"
   Start-Sleep -Milliseconds 400
-  [void][T]::SetCursorPos(1910, 400); Start-Sleep -Milliseconds 100; [T]::Move(30, 0)
+  [void][T]::SetCursorPos($edgeX, (Y 0.37)); Start-Sleep -Milliseconds 100; [T]::Move(30, 0)
   Start-Sleep -Milliseconds 300; Check "entrou de novo" ((Select-String -Path $sLog -Pattern "controle passou para o cliente").Count -ge 3)
   [T]::Key(0x87, $false)                 # F24 (so no teste): remove os hooks em silencio, como o Windows faz
   Check "hooks removidos de proposito" (Wait-Log $sLog "Teste: hooks removidos")
@@ -109,13 +115,13 @@ try {
   Start-Sleep -Milliseconds 800; Check "voltou ao PC pela borda" ((Select-String -Path $sLog -Pattern "controle voltou ao PC em").Count -ge 3)
   Write-Output "7) Queda da conexao devolve o mouse ao PC"
   Start-Sleep -Milliseconds 400
-  [void][T]::SetCursorPos(1910, 700); Start-Sleep -Milliseconds 100; [T]::Move(30, 0)
+  [void][T]::SetCursorPos($edgeX, (Y 0.65)); Start-Sleep -Milliseconds 100; [T]::Move(30, 0)
   Start-Sleep -Milliseconds 300
   Stop-Process -Id $cli.Id -Force
   Check "servidor detectou a queda e liberou o mouse" (Wait-Log $sLog "conexao perdida, controle voltou ao PC" 7000)
   Start-Sleep -Milliseconds 200
   [T]::Move(-100, 0); Start-Sleep -Milliseconds 100
-  Check "mouse local voltou a funcionar ($([T]::Pos()))" ([T]::Pos() -ne "960,540")
+  Check "mouse local voltou a funcionar ($([T]::Pos()))" ([T]::Pos() -ne $centro)
 
   Write-Output "8) Senha errada e recusada"
   $bad = Start-Process $Exe -PassThru -ArgumentList "modo=cliente", "senha=errada99", "host=127.0.0.1", "porta=24890", "simular=1", "audio=0", "log=$Dir\bad.log", $noIni

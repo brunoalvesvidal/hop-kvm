@@ -3,7 +3,7 @@
 Use o mouse e o teclado de um PC para controlar outro computador Windows pela rede,
 como se fossem um monitor extra: leve o cursor até a borda da tela e ele passa para o outro computador.
 
-> Status: v1.2, mouse, teclado, som do notebook no fone do PC e área de transferência compartilhada.
+> Status: v1.2.1, mouse, teclado, som do notebook no fone do PC e área de transferência compartilhada.
 > Próximos passos em [`docs/roadmap.md`](docs/roadmap.md).
 
 ## O que faz
@@ -24,22 +24,33 @@ como se fossem um monitor extra: leve o cursor até a borda da tela e ele passa 
 - Windows 10 ou 11 nos dois computadores (usa o .NET Framework 4, que já vem no Windows).
 - Os dois na mesma rede local.
 
-## Compilar
+## Baixar e compilar
 
-```bat
-build.bat
-```
+Nos **dois** computadores:
 
-Gera `bin\Ponte.exe` com o compilador C# que já vem no Windows (`csc.exe` do .NET Framework 4).
-Não precisa de Visual Studio nem do .NET SDK.
+1. Baixe o projeto: no GitHub, *Code → Download ZIP* e *Extrair tudo* (ou `git clone`).
+2. Dê dois cliques em `build.bat`. Ele gera `bin\Ponte.exe` com o compilador C# que já vem no Windows
+   (`csc.exe` do .NET Framework 4). Não precisa de Visual Studio nem do .NET SDK.
+
+Compilar em cada computador evita mandar o `.exe` por e-mail ou mensageiro, que costumam bloqueá-lo.
 
 ## Usar
 
 1. **No PC com mouse e teclado:** abra `bin\Ponte.exe`, escolha *servidor*, defina uma senha e o
-   lado em que o outro computador fica na mesa. Permita no Firewall do Windows (rede privada).
-2. **No outro computador:** compile ou copie o `Ponte.exe`, abra, escolha *cliente* e use a mesma senha.
+   lado em que o outro computador fica na mesa.
+2. **No outro computador:** abra `bin\Ponte.exe`, escolha *cliente* e use a mesma senha.
    Deixe o IP vazio para encontrar o PC automaticamente.
-3. Leve o mouse até a borda da tela.
+3. Quando o Firewall do Windows perguntar (nos dois computadores), marque **Redes privadas** e permita.
+4. Leve o mouse até a borda da tela.
+
+Dicas:
+
+- A rede do Wi-Fi/cabo precisa estar como **Privada** no Windows (*Configurações → Rede e Internet →
+  propriedades da rede*). Em rede *Pública* o firewall bloqueia a conexão e a descoberta automática.
+- Use uma senha longa (ex.: três ou quatro palavras). Qualquer pessoa na mesma rede que souber a senha
+  consegue controlar o seu computador.
+- Se a descoberta automática não achar o PC (algumas redes bloqueiam broadcast), coloque o IP do PC no
+  campo *host* do cliente (no PC: `ipconfig` → *Endereço IPv4*).
 
 A configuração fica em `ponte.ini`, ao lado do `Ponte.exe` (modelo em [`ponte.ini.example`](ponte.ini.example)).
 Apague o arquivo para abrir a tela de configuração de novo.
@@ -88,8 +99,10 @@ powershell -ExecutionPolicy Bypass -File tests\teste_local.ps1
 ```
 
 Sobe servidor e cliente simulado na mesma máquina e verifica conexão, passagem pela borda,
-repasse de mouse e teclado, retorno, atalho de emergência, queda de conexão e senha errada.
-**O teste move o mouse sozinho por alguns segundos**: não mexa nele enquanto roda.
+repasse de mouse e teclado, retorno, atalho de emergência, recuperação dos hooks, queda de conexão,
+senha errada, som e área de transferência. Funciona com qualquer resolução e número de monitores.
+**O teste move o mouse sozinho por uns 30 segundos**: não mexa nele enquanto roda (mexer causa falhas
+falsas). Ele também fecha qualquer `Ponte.exe` aberto; abra de novo depois.
 
 ## Limitações conhecidas
 
