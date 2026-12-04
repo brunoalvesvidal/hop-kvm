@@ -34,6 +34,12 @@ Um único executável (`Ponte.exe`) com dois modos, definidos em `ponte.ini`:
 - Eventos injetados (`LLMHF_INJECTED` / `LLKHF_INJECTED`) são ignorados, exceto com `teste=1`.
 - Os hooks só enfileiram mensagens; uma thread de envio junta movimentos consecutivos e escreve no socket,
   para o hook nunca bloquear (o Windows remove hooks lentos).
+- Os hooks rodam numa thread exclusiva (prioridade alta, só com o laço de mensagens). Até a v1.2 eles
+  ficavam na thread da interface, e copiar uma imagem grande no PC (conversão para PNG) atrasava o hook
+  o bastante para o Windows desligá-lo em silêncio: o programa seguia conectado, mas o mouse não atravessava.
+- Vigia (a cada 1 s): se `GetLastInputInfo` mostra entrada de mouse/teclado mais nova que o último evento
+  visto pelos hooks (> 1,5 s), os hooks são reinstalados (no máximo a cada 5 s) e o log registra
+  "Hooks reinstalados". Com `teste=1`, a tecla F24 injetada remove os hooks de propósito para testar isso.
 
 ## Injeção (cliente)
 

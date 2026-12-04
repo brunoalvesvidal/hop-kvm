@@ -40,8 +40,8 @@ function Wait-Log($file, $pattern, $ms = 4000) {
 }
 
 Get-Process Ponte -ErrorAction SilentlyContinue | Stop-Process -Force
-if (Test-Path $Dir) { Remove-Item $Dir -Recurse -Force }
-New-Item -ItemType Directory $Dir | Out-Null
+if (Test-Path $Dir) { Get-ChildItem $Dir | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue }
+New-Item -ItemType Directory $Dir -Force | Out-Null
 $sLog = "$Dir\server.log"; $cLog = "$Dir\client.log"; $noIni = "ini=$Dir\nao_existe.ini"
 $orig = [T]::Pos()
 
@@ -92,7 +92,22 @@ try {
   Check "cliente soltou Ctrl e Alt" (Wait-Log $cLog "RELEASEALL teclas=2")
   [T]::Key(0x50, $true); [T]::Key(0xA4, $true); [T]::Key(0xA2, $true)
 
-  Write-Output "6) Queda da conexao devolve o mouse ao PC"
+  Write-Output "6) Vigia reinstala os hooks se o Windows desliga-los"
+  Start-Sleep -Milliseconds 400
+  [void][T]::SetCursorPos(1910, 400); Start-Sleep -Milliseconds 100; [T]::Move(30, 0)
+  Start-Sleep -Milliseconds 300; Check "entrou de novo" ((Select-String -Path $sLog -Pattern "controle passou para o cliente").Count -ge 3)
+  [T]::Key(0x87, $false)                 # F24 (so no teste): remove os hooks em silencio, como o Windows faz
+  Check "hooks removidos de proposito" (Wait-Log $sLog "Teste: hooks removidos")
+  $nMoves = (Select-String -Path $cLog -Pattern "MOVE d=").Count
+  1..30 | ForEach-Object { [T]::Move(3, 0); Start-Sleep -Milliseconds 100 }
+  Check "vigia detectou e reinstalou" (Wait-Log $sLog "Hooks reinstalados" 6000)
+  Start-Sleep -Milliseconds 300
+  1..3 | ForEach-Object { [T]::Move(5, 0); Start-Sleep -Milliseconds 50 }
+  Start-Sleep -Milliseconds 300
+  Check "mouse voltou a ser repassado ao cliente" ((Select-String -Path $cLog -Pattern "MOVE d=").Count -gt $nMoves)
+  [T]::Move(-300, 0)
+  Start-Sleep -Milliseconds 800; Check "voltou ao PC pela borda" ((Select-String -Path $sLog -Pattern "controle voltou ao PC em").Count -ge 3)
+  Write-Output "7) Queda da conexao devolve o mouse ao PC"
   Start-Sleep -Milliseconds 400
   [void][T]::SetCursorPos(1910, 700); Start-Sleep -Milliseconds 100; [T]::Move(30, 0)
   Start-Sleep -Milliseconds 300
@@ -102,13 +117,13 @@ try {
   [T]::Move(-100, 0); Start-Sleep -Milliseconds 100
   Check "mouse local voltou a funcionar ($([T]::Pos()))" ([T]::Pos() -ne "960,540")
 
-  Write-Output "7) Senha errada e recusada"
+  Write-Output "8) Senha errada e recusada"
   $bad = Start-Process $Exe -PassThru -ArgumentList "modo=cliente", "senha=errada99", "host=127.0.0.1", "porta=24890", "simular=1", "audio=0", "log=$Dir\bad.log", $noIni
   Check "cliente com senha errada foi recusado" (Wait-Log "$Dir\bad.log" "Senha incorreta")
   Check "servidor registrou a recusa" (Wait-Log $sLog "Conexao recusada")
   Stop-Process -Id $bad.Id -Force
 
-  Write-Output "8) Audio do cliente toca no PC (bipes de teste por ~3 s)"
+  Write-Output "9) Audio do cliente toca no PC (bipes de teste por ~3 s)"
   $aud = Start-Process $Exe -PassThru -ArgumentList "modo=cliente", "senha=teste1234", "host=127.0.0.1", "porta=24890", "simular=1", "audio_fonte=tom", "silenciar_local=0", "log=$Dir\audio.log", $noIni
   Check "cliente comecou a enviar o som" (Wait-Log "$Dir\audio.log" "Audio: enviando o som para o PC")
   Check "servidor recebeu o formato" (Wait-Log $sLog "Audio: recebendo 48000 Hz")
@@ -117,7 +132,7 @@ try {
   Stop-Process -Id $aud.Id -Force
   Check "servidor sem erros de audio" (-not (Select-String -Path $sLog -Pattern "Audio \(reproducao\)" -Quiet))
 
-  Write-Output "9) Area de transferencia (Ctrl+C / Ctrl+V)"
+  Write-Output "10) Area de transferencia (Ctrl+C / Ctrl+V)"
   Add-Type -AssemblyName System.Windows.Forms, System.Drawing
   $clipAntes = Get-Clipboard -Raw
   $doNote = "Do notebook: acao 123 " + [char]0x00E7 + [char]0x00E3 + [char]0x2713
@@ -142,7 +157,7 @@ try {
 }
 finally {
   Get-Process Ponte -ErrorAction SilentlyContinue | Stop-Process -Force
-  $o = $orig.Split(','); [T]::SetCursorPos([int]$o[0], [int]$o[1])
+  $o = $orig.Split(','); [void][T]::SetCursorPos([int]$o[0], [int]$o[1])
 }
 Write-Output ""
 Write-Output ("Resultado: " + $(if ($falhas -eq 0) { "TODOS OS TESTES PASSARAM" } else { "$falhas FALHA(S)" }))

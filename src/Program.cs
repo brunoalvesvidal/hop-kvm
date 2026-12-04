@@ -20,7 +20,7 @@ namespace Ponte
 {
     static class Program
     {
-        public const string Versao = "1.2";
+        public const string Versao = "1.2.1";
         public static Config Cfg;
 
         [STAThread]

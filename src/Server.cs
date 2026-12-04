@@ -79,13 +79,12 @@ namespace Ponte
             menu.Items.Add("Sair", null, delegate { Exit(); });
             tray = new NotifyIcon { Icon = Tray.Gray, Visible = true, ContextMenuStrip = menu, Text = "Ponte de Perifericos" };
 
-            mouseProc = MouseHook;
-            kbdProc = KbdHook;
-            IntPtr hmod = Native.GetModuleHandle(null);
-            hMouse = Native.SetWindowsHookEx(Native.WH_MOUSE_LL, mouseProc, hmod, 0);
-            hKbd = Native.SetWindowsHookEx(Native.WH_KEYBOARD_LL, kbdProc, hmod, 0);
-            if (hMouse == IntPtr.Zero || hKbd == IntPtr.Zero) throw new Exception("falha ao instalar hooks: " + Marshal.GetLastWin32Error());
+            StartHookThread();
             Log.W("Hooks instalados. Lado do cliente: {0}. Porta: {1}. Teste: {2}", side, port, acceptInjected);
+
+            var watchdog = new System.Windows.Forms.Timer { Interval = 1000 };
+            watchdog.Tick += delegate { CheckHooks(); };
+            watchdog.Start();
 
             recenter = new System.Windows.Forms.Timer { Interval = 250 };
             recenter.Tick += delegate { if (remote) { var c = Center(); Native.SetCursorPos(c.X, c.Y); } };
@@ -107,15 +106,88 @@ namespace Ponte
             StartThread(BeaconLoop, "beacon");
             UpdateStatus();
             Application.Run();
-            Native.UnhookWindowsHookEx(hMouse);
-            Native.UnhookWindowsHookEx(hKbd);
+            Native.PostThreadMessage(hookThreadId, Native.WM_QUIT, IntPtr.Zero, IntPtr.Zero);
+        }
+
+        // ---------- thread dos hooks
+        // Os hooks ficam numa thread so deles, que nao faz mais nada: se a thread da interface demorar
+        // (ex.: converter uma imagem copiada para PNG), o Windows nao desliga os hooks por "demora".
+        const uint WM_REINSTALL = Native.WM_APP + 1, WM_SIMULATE_LOSS = Native.WM_APP + 2;
+        volatile uint hookThreadId;
+        volatile int lastHookTick = Environment.TickCount;   // ultimo evento visto pelos hooks
+        int lastReinstallTick = Environment.TickCount;
+
+        void StartHookThread()
+        {
+            var ready = new ManualResetEvent(false);
+            Exception error = null;
+            var t = new Thread(delegate ()
+            {
+                try
+                {
+                    hookThreadId = Native.GetCurrentThreadId();
+                    mouseProc = MouseHook;
+                    kbdProc = KbdHook;
+                    InstallHooks();
+                }
+                catch (Exception e) { error = e; }
+                ready.Set();
+                if (error != null) return;
+                Native.MSG msg;
+                while (Native.GetMessage(out msg, IntPtr.Zero, 0, 0) > 0)
+                {
+                    if (msg.message == WM_REINSTALL)
+                    {
+                        Native.UnhookWindowsHookEx(hMouse);
+                        Native.UnhookWindowsHookEx(hKbd);
+                        try { InstallHooks(); Log.W("Hooks reinstalados (o Windows tinha desligado a captura do mouse/teclado)"); }
+                        catch (Exception e) { Log.W("Falha ao reinstalar hooks: {0}", e.Message); }
+                    }
+                    else if (msg.message == WM_SIMULATE_LOSS)
+                    {
+                        Native.UnhookWindowsHookEx(hMouse);
+                        Native.UnhookWindowsHookEx(hKbd);
+                        Log.W("Teste: hooks removidos de proposito");
+                    }
+                }
+                Native.UnhookWindowsHookEx(hMouse);
+                Native.UnhookWindowsHookEx(hKbd);
+            }) { IsBackground = true, Name = "hooks", Priority = ThreadPriority.Highest };
+            t.Start();
+            ready.WaitOne();
+            if (error != null) throw error;
+        }
+
+        void InstallHooks()
+        {
+            IntPtr hmod = Native.GetModuleHandle(null);
+            hMouse = Native.SetWindowsHookEx(Native.WH_MOUSE_LL, mouseProc, hmod, 0);
+            hKbd = Native.SetWindowsHookEx(Native.WH_KEYBOARD_LL, kbdProc, hmod, 0);
+            if (hMouse == IntPtr.Zero || hKbd == IntPtr.Zero) throw new Exception("falha ao instalar hooks: " + Marshal.GetLastWin32Error());
+            lastHookTick = Environment.TickCount;
+        }
+
+        // Vigia: se o Windows registrou mouse/teclado fisico recente que os hooks nao viram, eles foram
+        // desligados em silencio. Reinstala (no maximo a cada 5 s).
+        void CheckHooks()
+        {
+            var li = new Native.LASTINPUTINFO();
+            li.cbSize = (uint)Marshal.SizeOf(typeof(Native.LASTINPUTINFO));
+            if (!Native.GetLastInputInfo(ref li)) return;
+            int now = Environment.TickCount, lastInput = (int)li.dwTime;
+            if (unchecked(lastInput - lastHookTick) > 1500 && unchecked(now - lastInput) < 10000
+                && unchecked(now - lastReinstallTick) > 5000)
+            {
+                lastReinstallTick = now;
+                Log.W("Vigia: entrada do mouse/teclado sem passar pelos hooks; reinstalando");
+                Native.PostThreadMessage(hookThreadId, WM_REINSTALL, IntPtr.Zero, IntPtr.Zero);
+            }
         }
 
         void Exit()
         {
             Log.W("Encerrando.");
-            Native.UnhookWindowsHookEx(hMouse);
-            Native.UnhookWindowsHookEx(hKbd);
+            Native.PostThreadMessage(hookThreadId, Native.WM_QUIT, IntPtr.Zero, IntPtr.Zero);
             tray.Visible = false;
             var c = chan; if (c != null) c.Close();
             Application.Exit();
@@ -187,6 +259,7 @@ namespace Ponte
 
         IntPtr MouseHook(int code, IntPtr w, IntPtr l)
         {
+            lastHookTick = Environment.TickCount;
             if (code >= 0)
             {
                 var m = (Native.MSLLHOOKSTRUCT)Marshal.PtrToStructure(l, typeof(Native.MSLLHOOKSTRUCT));
@@ -240,7 +313,7 @@ namespace Ponte
             var vs = Native.VirtualScreen();
             enterRatio = (side == Side.Direita || side == Side.Esquerda)
                 ? Msg.Ratio(p.Y, vs.Top, vs.Height) : Msg.Ratio(p.X, vs.Left, vs.Width);
-            keysDown.Clear();
+            lock (keysDown) keysDown.Clear();
             remote = true;
             var c = Center();
             Native.SetCursorPos(c.X, c.Y);
@@ -251,24 +324,35 @@ namespace Ponte
 
         IntPtr KbdHook(int code, IntPtr w, IntPtr l)
         {
+            lastHookTick = Environment.TickCount;
             if (code >= 0 && remote)
             {
                 var k = (Native.KBDLLHOOKSTRUCT)Marshal.PtrToStructure(l, typeof(Native.KBDLLHOOKSTRUCT));
                 bool injected = (k.flags & 0x10) != 0;
+                // Somente teste: F24 injetada remove os hooks em silencio, como o Windows faz (testa o vigia)
+                if (acceptInjected && injected && k.vkCode == 0x87 && (k.flags & 0x80) == 0)
+                {
+                    Native.PostThreadMessage(hookThreadId, WM_SIMULATE_LOSS, IntPtr.Zero, IntPtr.Zero);
+                    return (IntPtr)1;
+                }
                 if (!injected || acceptInjected)
                 {
                     bool up = (k.flags & 0x80) != 0;
                     bool ext = (k.flags & 0x01) != 0;
                     ushort vk = (ushort)k.vkCode;
-                    bool ctrl = keysDown.Contains(0xA2) || keysDown.Contains(0xA3);
-                    bool alt = keysDown.Contains(0xA4) || keysDown.Contains(0xA5);
+                    bool ctrl, alt;
+                    lock (keysDown)
+                    {
+                        ctrl = keysDown.Contains(0xA2) || keysDown.Contains(0xA3);
+                        alt = keysDown.Contains(0xA4) || keysDown.Contains(0xA5);
+                    }
                     if (!up && vk == 0x50 && ctrl && alt)
                     {
                         Log.W("Atalho Ctrl+Alt+P: voltando ao PC");
                         UI(delegate { ReturnLocal(enterRatio, null); });
                         return (IntPtr)1;
                     }
-                    if (up) keysDown.Remove(vk); else keysDown.Add(vk);
+                    lock (keysDown) { if (up) keysDown.Remove(vk); else keysDown.Add(vk); }
                     Enqueue(Msg.MakeKey(vk, (ushort)k.scanCode, up, ext));
                     return (IntPtr)1;
                 }
@@ -282,7 +366,7 @@ namespace Ponte
             if (!remote) return;
             if (ch != null && ch != chan) return;
             remote = false;
-            keysDown.Clear();
+            lock (keysDown) keysDown.Clear();
             Enqueue(new byte[] { Msg.ReleaseAll });
             var vs = Native.VirtualScreen();
             int x, y;
@@ -412,7 +496,7 @@ namespace Ponte
                     {
                         // Seguranca: se a conexao cair, o mouse volta para o PC
                         remote = false;
-                        keysDown.Clear();
+                        lock (keysDown) keysDown.Clear();
                         lastReturn = DateTime.UtcNow;
                         var c = Center();
                         Native.SetCursorPos(c.X, c.Y);

@@ -8,6 +8,8 @@
 - **v1.1:** som do cliente no fone do PC (loopback WASAPI), mudo automático dos alto-falantes do cliente,
   diagnóstico de áudio (`modo=diag-audio`).
 - **v1.2:** área de transferência compartilhada (texto e imagens, nos dois sentidos).
+- **v1.2.1:** correção: o Windows podia desligar a captura do mouse no PC após horas de uso (hooks numa
+  thread exclusiva + vigia que os reinstala). Só o servidor muda; o cliente da v1.2 continua compatível.
 
 ## Próximos passos
 
