@@ -1,63 +1,89 @@
-# Ponte de Periféricos
+# Hop (Ponte de Periféricos)
 
-Use o mouse e o teclado de um PC para controlar outro computador Windows pela rede,
-como se fossem um monitor extra: leve o cursor até a borda da tela e ele passa para o outro computador.
+Use **um mouse e um teclado em dois computadores Windows**, como se o segundo fosse um monitor extra:
+leve o cursor até a borda da tela e ele passa para o outro computador. O som do segundo computador sai
+no fone do primeiro, e o **Ctrl+C / Ctrl+V** funciona entre os dois.
 
-> Status: v1.2.1, mouse, teclado, som do notebook no fone do PC e área de transferência compartilhada.
+> Versão 1.2.1. Gratuito, sem instalação, sem conta e sem internet: tudo fica na sua rede local.
 > Próximos passos em [`docs/roadmap.md`](docs/roadmap.md).
 
-## O que faz
+**Quer que uma IA (Claude Code, Codex, Cursor...) faça a instalação por você?** Copie o prompt de
+[`docs/instalar-com-ia.md`](docs/instalar-com-ia.md).
+
+## Como instalar (passo a passo)
+
+**Você precisa de:** dois computadores com Windows 10 ou 11, ligados na **mesma rede** (Wi-Fi ou cabo).
+Chamamos de **principal** o computador que tem o mouse e o teclado que você vai usar, e de **segundo**
+o outro.
+
+### 1. Baixar e preparar (faça nos DOIS computadores)
+
+1. Nesta página do GitHub, clique no botão verde **Code → Download ZIP**.
+2. Clique com o botão direito no arquivo baixado → **Extrair tudo** → **Extrair**.
+3. Na pasta extraída, dê dois cliques em **`build.bat`**. Uma janela preta mostra `Compilado: bin\Ponte.exe`
+   e fecha. Pronto: o programa é o **`bin\Ponte.exe`**.
+
+> Se o Windows mostrar *"O Windows protegeu o computador"*, clique em **Mais informações → Executar assim
+> mesmo**. O aviso aparece porque o programa é novo e não tem assinatura digital, não por ter vírus.
+> O `build.bat` gera o programa a partir do código desta página, com o compilador que já vem no Windows.
+
+### 2. No computador principal
+
+1. Abra **`bin\Ponte.exe`**. Aparece a tela de configuração.
+2. Marque **"O PC que tem o mouse e o teclado (servidor)"**.
+3. Crie uma **senha** (de preferência longa, ex.: três palavras). Você vai usar a mesma no segundo computador.
+4. Em **"Onde fica o outro computador"**, escolha o lado da mesa em que ele está: direita, esquerda, cima
+   ou baixo.
+5. Clique em **Salvar e iniciar**.
+6. Quando o **Firewall do Windows** perguntar, marque **Redes privadas** e clique em **Permitir acesso**.
+
+### 3. No segundo computador
+
+1. Abra **`bin\Ponte.exe`**.
+2. Marque **"O outro computador, que vai ser controlado (cliente)"**.
+3. Digite **a mesma senha**.
+4. Deixe o campo de **IP vazio**: ele encontra o computador principal sozinho.
+5. Clique em **Salvar e iniciar** e permita no Firewall, como no principal.
+
+### 4. Usar
+
+- Leve o mouse até a **borda escolhida** e ele passa para o segundo computador. Para voltar, vá até a
+  borda oposta da tela dele.
+- **Ctrl+Alt+P** devolve o mouse ao computador principal na hora.
+- Uma **bolinha perto do relógio** mostra o estado: **cinza** (aguardando), **verde** (conectado),
+  **azul** (controlando o outro computador), **vermelha** (senha errada). Com o botão direito nela você
+  liga/desliga o som e a área de transferência, abre o log ou sai.
+- **Abrir junto com o Windows:** `Win+R` → digite `shell:startup` → Enter → coloque nessa pasta um atalho
+  para o `Ponte.exe` (nos dois computadores).
+- Para refazer a configuração, feche o programa (bolinha → Sair), apague o arquivo `bin\ponte.ini` e abra
+  o `Ponte.exe` de novo.
+
+### Se não funcionar
+
+| Problema | Solução |
+| --- | --- |
+| A bolinha fica **cinza** e não conecta | Nos dois computadores, a rede precisa estar como **Privada**: *Configurações → Rede e Internet → Wi-Fi (ou Ethernet) → propriedades da rede → Rede privada*. Em rede pública o firewall bloqueia. |
+| Continua cinza, mesmo com rede privada | Algumas redes (principalmente de empresas) bloqueiam a busca automática. No principal, abra o Prompt de Comando, digite `ipconfig` e anote o **Endereço IPv4**. No segundo, refaça a configuração (veja acima) e coloque esse número no campo de IP. |
+| A bolinha fica **vermelha** | A senha está diferente nos dois computadores. Refaça a configuração de um deles. |
+| O mouse passa, mas o teclado digita caracteres errados | Os dois computadores precisam usar o mesmo layout de teclado (ex.: Português Brasil ABNT2). |
+| Uma janela do segundo computador não responde ao mouse | Janelas abertas *como administrador* não aceitam controle de outros programas. Abra o `Ponte.exe` do segundo computador também como administrador. |
+| O antivírus bloqueou ou apagou o programa | Programas que capturam teclado e mouse e usam a rede às vezes são confundidos com programas maliciosos. Em computadores da empresa, fale com o TI antes de liberar. |
+| Outro problema | Bolinha → **Abrir log**: o arquivo mostra o que aconteceu. |
+
+**Segurança:** a conexão é protegida por senha e criptografada. Quem estiver na mesma rede e souber a
+senha consegue controlar o seu computador, então use uma senha que só você saiba. Nada é enviado para a
+internet, e o que você digita ou copia não fica gravado em lugar nenhum.
+
+## Detalhes técnicos
 
 - O mouse atravessa a borda da tela do PC e passa a controlar o outro computador. Volta pela borda oposta.
 - Repassa movimento, cliques (inclusive botões laterais), roda vertical e horizontal e todas as teclas.
-- **Ctrl+Alt+P** devolve o controle ao PC na hora (botão de emergência).
 - Se a conexão cair, mouse e teclado voltam ao PC automaticamente.
-- O notebook encontra o PC sozinho na rede local (descoberta por broadcast UDP).
+- O cliente encontra o servidor sozinho na rede local (descoberta por broadcast UDP, porta 24800).
 - Conexão autenticada por senha e criptografada (AES-256-CTR + HMAC-SHA256).
-- **Som:** o que toca no outro computador sai no fone/caixa de som do PC (e os alto-falantes do outro
-  computador ficam no mudo enquanto isso, para não ouvir em dobro).
-- **Área de transferência:** Ctrl+C num computador, Ctrl+V no outro (texto e imagens, nos dois sentidos).
-- Um único `.exe` de ~70 KB, sem instalação e sem dependências.
-
-## Requisitos
-
-- Windows 10 ou 11 nos dois computadores (usa o .NET Framework 4, que já vem no Windows).
-- Os dois na mesma rede local.
-
-## Baixar e compilar
-
-Nos **dois** computadores:
-
-1. Baixe o projeto: no GitHub, *Code → Download ZIP* e *Extrair tudo* (ou `git clone`).
-2. Dê dois cliques em `build.bat`. Ele gera `bin\Ponte.exe` com o compilador C# que já vem no Windows
-   (`csc.exe` do .NET Framework 4). Não precisa de Visual Studio nem do .NET SDK.
-
-Compilar em cada computador evita mandar o `.exe` por e-mail ou mensageiro, que costumam bloqueá-lo.
-
-## Usar
-
-1. **No PC com mouse e teclado:** abra `bin\Ponte.exe`, escolha *servidor*, defina uma senha e o
-   lado em que o outro computador fica na mesa.
-2. **No outro computador:** abra `bin\Ponte.exe`, escolha *cliente* e use a mesma senha.
-   Deixe o IP vazio para encontrar o PC automaticamente.
-3. Quando o Firewall do Windows perguntar (nos dois computadores), marque **Redes privadas** e permita.
-4. Leve o mouse até a borda da tela.
-
-Dicas:
-
-- A rede do Wi-Fi/cabo precisa estar como **Privada** no Windows (*Configurações → Rede e Internet →
-  propriedades da rede*). Em rede *Pública* o firewall bloqueia a conexão e a descoberta automática.
-- Use uma senha longa (ex.: três ou quatro palavras). Qualquer pessoa na mesma rede que souber a senha
-  consegue controlar o seu computador.
-- Se a descoberta automática não achar o PC (algumas redes bloqueiam broadcast), coloque o IP do PC no
-  campo *host* do cliente (no PC: `ipconfig` → *Endereço IPv4*).
-
-A configuração fica em `ponte.ini`, ao lado do `Ponte.exe` (modelo em [`ponte.ini.example`](ponte.ini.example)).
-Apague o arquivo para abrir a tela de configuração de novo.
-
-O ícone na bandeja do Windows mostra o estado: cinza (aguardando), verde (conectado),
-azul (controlando o outro computador) e vermelho (senha errada). Com o botão direito você vê
-o status, abre o log ou sai.
+- Um único `.exe` de ~70 KB, sem instalação e sem dependências. O `build.bat` compila com o `csc.exe`
+  do .NET Framework 4, que já vem no Windows (não precisa de Visual Studio nem do .NET SDK).
+- A configuração fica em `ponte.ini`, ao lado do `Ponte.exe` (modelo em [`ponte.ini.example`](ponte.ini.example)).
 
 ### Som
 
@@ -83,14 +109,8 @@ transferência*) ou `area_transferencia=` no `ponte.ini`. Limite por cópia: 20 
 - Cópias grandes vão em segundo plano, com prioridade menor que o mouse e o teclado.
 - O que gerenciadores de senha marcam como sigiloso não é enviado, e o conteúdo copiado nunca vai para o log.
 
-**Iniciar com o Windows:** `Win+R` → `shell:startup` → coloque ali um atalho para o `Ponte.exe`.
-
-### Levar o programa para o outro computador
-
-Serviços de e-mail bloqueiam arquivos `.exe`, e o antivírus pode desconfiar de um programa que captura
-teclado e mouse e envia pela rede. O caminho mais simples é clonar o repositório (ou copiar a pasta `src`
-e o `build.bat`) no outro computador e rodar `build.bat` lá. Pendrive ou Google Drive também funcionam.
-Na primeira execução o SmartScreen pode avisar: *Mais informações → Executar assim mesmo*.
+**Por que compilar em cada computador:** serviços de e-mail e mensageiros bloqueiam arquivos `.exe`, e o
+antivírus desconfia mais de um `.exe` baixado do que de um gerado na própria máquina pelo `build.bat`.
 
 ## Testes
 
